@@ -5,7 +5,9 @@ using SystemBoost.App.Services;
 using SystemBoost.App.ViewModels;
 using System;
 using System.Globalization;
+using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 
 namespace SystemBoost.App.Pages;
 
@@ -60,10 +62,14 @@ public partial class FrameGenPage : UserControl
             }
         };
 
-        StartButton.Click += (_, _) => vm.Toggle();
+        // Starting goes through the game notice first (stopping does not).
+        StartButton.Click += async (_, _) => { if (vm.Running || await ConfirmGameUseAsync()) vm.Toggle(); };
         AmdSoftwareButton.Click += (_, _) => vm.OpenAmd();
         RefreshButton.Click += async (_, _) => await vm.RefreshAsync();
-        ApplyButton.Click += (_, _) => vm.Restart();
+        ApplyButton.Click += async (_, _) => { if (vm.Running || await ConfirmGameUseAsync()) vm.Restart(); };
+        GameNoteText.Text = GameNotice.Short;
+        GameNoteMore.Content = GameNotice.More;
+        GameNoteMore.Click += async (_, _) => { if (TopLevel.GetTopLevel(this) is Window owner) await new GameNoticeDialog(ask: false).ShowDialog(owner); };
         DefaultsButton.Click += (_, _) =>
         {
             vm.DlssMode = false;
@@ -91,6 +97,26 @@ public partial class FrameGenPage : UserControl
     }
 
     /// A number typed in the box: Enter or leaving it. Empty leaves the choice as it is.
+    private bool _asking;
+
+    /// Before frame generation or upscaling starts from this page: the game notice, until '다시 보지 않기' was ticked
+    /// with a confirm (game-notice.json). True = start. '취소', the X or a second click while it is open = do not start.
+    private async Task<bool> ConfirmGameUseAsync()
+    {
+        var path = Path.Combine(Platform.DataDir, GameNotice.FileName);
+        if (!GameNotice.ShouldAsk(path)) return true;
+        if (_asking || TopLevel.GetTopLevel(this) is not Window owner) return false;
+        _asking = true;
+        try
+        {
+            var dialog = new GameNoticeDialog(ask: true);
+            bool start = GameNotice.Decide(await dialog.ShowDialog<bool>(owner), dialog.DontShowAgain, path);
+            if (!start) _vm.Notice("프레임 생성을 켜지 않았어요.");
+            return start;
+        }
+        finally { _asking = false; }
+    }
+
     private void ApplyTarget()
     {
         var text = TargetBox.Text?.Trim() ?? "";

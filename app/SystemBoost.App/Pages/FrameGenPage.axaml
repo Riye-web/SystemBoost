@@ -19,6 +19,13 @@
       </Border>
     </Grid>
     <TextBlock DockPanel.Dock="Bottom" Classes="muted" TextWrapping="Wrap" Text="{Binding Status}" Margin="2,12,0,0" />
+    <!-- the game-use notice, always on screen (GameNotice.Short; '자세히' opens the whole text) -->
+    <Border DockPanel.Dock="Top" Classes="card" Margin="0,0,0,20" Padding="14,10" BorderBrush="{StaticResource SbOrange}" BorderThickness="1">
+      <Grid ColumnDefinitions="*,Auto">
+        <TextBlock x:Name="GameNoteText" Classes="label" TextWrapping="Wrap" FontWeight="Bold" VerticalAlignment="Center" />
+        <Button x:Name="GameNoteMore" Grid.Column="1" Classes="ghost" Padding="12,6" Margin="12,0,0,0" VerticalAlignment="Center" />
+      </Grid>
+    </Border>
     <!-- AMD Fluid Motion Frames is on as well: SystemBoost never turns it off, the user picks one -->
     <Border DockPanel.Dock="Top" Classes="card" Margin="0,0,0,20" BorderBrush="{StaticResource SbOrange}" BorderThickness="1" IsVisible="{Binding ShowAfmfWarning}">
       <Grid ColumnDefinitions="*,Auto">

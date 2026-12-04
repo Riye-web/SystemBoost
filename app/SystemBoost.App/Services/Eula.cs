@@ -21,7 +21,9 @@ public static class Eula
     // 2026-11-20 (0.8.18): Article 8 adds email accounts, 2-step login, devices, the security log, account recovery,
     // mail through Resend, key resend, price-change answers and the seller's Discord alerts; Article 6-2(6) the member's
     // server copy of the overclocking consent. Same 2027-01-01 revision, so its notice is due by 2026-12-02.
-    public const string Version = "2026-11-20";
+    // 2026-12-05 (0.8.22): Article 5(4)(5), the user's responsibility for bans and restrictions by game companies or
+    // anti-cheat (the seller's intent or gross negligence excepted), in force 2027-01-08 (Article 13: 30 days' notice).
+    public const string Version = "2026-12-05";
 
     private sealed record Acceptance(string Version, DateTimeOffset AcceptedAt, string AppVersion);
 
