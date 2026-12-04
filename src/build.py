@@ -84,6 +84,7 @@ def index_body():
   <a class="btn main" href="#">{s["dl_win"]}</a>
   <div class="ver">{s["dl_sub"]}</div>
   <div class="others"><a data-k="win-setup" href="#">{s["o_win"]}</a><a data-k="win-portable" href="#">{s["o_winp"]}</a></div>
+  <div class="gw"><b>{s["gw_t"]}</b><p>{s["gw_game"]}</p><p>{s["gw_fact"]} <a href="license.html#a5">{s["gw_link"]}</a></p></div>
 </section>
 <div class="grid">
   <div class="card"><h3>{s["f1t"]}</h3><p>{s["f1d"]}</p></div><div class="card"><h3>{s["f2t"]}</h3><p>{s["f2d"]}</p></div>
@@ -157,7 +158,7 @@ def parse_eula(path):
 
 # Which revision changed what, as listed in the agreement's own header lines (개정 시행일 ...). Only these marks are
 # added; the agreement text itself is rendered line by line from eula.txt as it is.
-R8, R9, R27 = "2026-12-08", "2026-12-09", "2027-01-01"
+R8, R9, R27, R108 = "2026-12-08", "2026-12-09", "2027-01-01", "2027-01-08"
 # (article number, paragraph) -> revisions. The article number is "2" for 제2조 and "6-2" for 제6조의2, so an inserted article never moves the others' marks or anchors.
 REVS = {("2", "1"): (R9,),                                                    # Art. 2(1)
         ("3", "2"): (R9, R27), ("3", "3"): (R8, R27), ("3", "5"): (R9,), ("3", "8"): (R9,), ("3", "9"): (R9,),
@@ -165,7 +166,8 @@ REVS = {("2", "1"): (R9,),                                                    # 
         ("6", "1"): (R9,),                                                    # Art. 6(1)
         ("9", "2"): (R27,), ("9", "5"): (R27,),                               # Art. 9(2), 9(5)
         ("10", "3"): (R27,),                                                  # Art. 10(3)
-        ("11", "2"): (R9,)}                                                   # Art. 11(2)
+        ("11", "2"): (R9,),                                                   # Art. 11(2)
+        ("5", "4"): (R108,), ("5", "5"): (R108,)}                                     # Art. 5(4), 5(5)
 # whole articles: Art. 1 (sales page, Windows program), Art. 6-2 (overclocking, new), Art. 8 (personal information),
 # Art. 12-2 (AMD components, new)
 REV_ARTICLES = {"1": (R27,), "6-2": (R27,), "8": (R27,), "12-2": (R27,)}
@@ -203,8 +205,8 @@ def eula_html(secs, rev_label):
     return toc, "\n".join(out)
 
 LT = dict(h1="사용권 계약 · 개인정보", sub='앱을 처음 실행할 때 보여 주는 사용권 계약과 같은 내용이에요. 앱의 설정 → "사용권 계약 보기"에서도 볼 수 있어요.',
-   revh="계약 개정 안내", revp='계약이 세 번 바뀌어요. 바뀐 조항에는 개정 날짜가 붙어 있어요.<br>• <b>2026년 12월 8일</b>: 카드 구독 결제를 위해 <a href="#a3">제3조 제3항</a>이 바뀌고, 카드 구독도 그날부터 팔아요. 그 전까지 산 키와 계좌이체 등 직접 결제로 산 키는 자동으로 결제되지 않아요.<br>• <b>2026년 12월 9일</b>: 산업 플랜, 5대 · 10대 묶음 키, 플랜 이름에 맞춰 <a href="#a2">제2조 제1항</a>, <a href="#a3">제3조 제2항 · 제5항 · 제8항 · 제9항</a>, <a href="#a6">제6조 제1항</a>, <a href="#a11">제11조 제2항</a>이 바뀌어요. 프리미엄 플랜은 이름만 프로로 바뀌고 기능과 가격은 그대로예요. 묶음 키는 그날부터 팔아요.<br>• <b>2027년 1월 1일</b>: <a href="#a1">제1조</a>의 판매 페이지와 Windows용 프로그램, <a href="#a3">제3조 제2항 · 제3항의 해지와 환급 · 제10항 · 제11항</a>, <a href="#a8">제8조</a> 개인정보, <a href="#a9">제9조 제2항 · 제5항</a>, <a href="#a10">제10조 제3항</a>이 바뀌고, <a href="#oc">제6조의2</a>(오버클럭 및 하드웨어 조정)와 <a href="#a12-2">제12조의2</a>(AMD 구성 요소)가 새로 생겨요. 처음에는 꺼져 있는 사용 통계(제8조 제3항)도 여기에 들어 있어요.<br>앱을 업데이트하면 바뀐 계약에 한 번 다시 동의해요.',
-   rev="2026년 12월 8일 개정", rev9="2026년 12월 9일 개정", rev27="2027년 1월 1일 개정", toc="목차", imp="표시가 있는 조항(주황 테두리)은 꼭 읽어 주세요.",
+   revh="계약 개정 안내", revp='계약이 네 번 바뀌어요. 바뀐 조항에는 개정 날짜가 붙어 있어요.<br>• <b>2026년 12월 8일</b>: 카드 구독 결제를 위해 <a href="#a3">제3조 제3항</a>이 바뀌고, 카드 구독도 그날부터 팔아요. 그 전까지 산 키와 계좌이체 등 직접 결제로 산 키는 자동으로 결제되지 않아요.<br>• <b>2026년 12월 9일</b>: 산업 플랜, 5대 · 10대 묶음 키, 플랜 이름에 맞춰 <a href="#a2">제2조 제1항</a>, <a href="#a3">제3조 제2항 · 제5항 · 제8항 · 제9항</a>, <a href="#a6">제6조 제1항</a>, <a href="#a11">제11조 제2항</a>이 바뀌어요. 프리미엄 플랜은 이름만 프로로 바뀌고 기능과 가격은 그대로예요. 묶음 키는 그날부터 팔아요.<br>• <b>2027년 1월 1일</b>: <a href="#a1">제1조</a>의 판매 페이지와 Windows용 프로그램, <a href="#a3">제3조 제2항 · 제3항의 해지와 환급 · 제10항 · 제11항</a>, <a href="#a8">제8조</a> 개인정보, <a href="#a9">제9조 제2항 · 제5항</a>, <a href="#a10">제10조 제3항</a>이 바뀌고, <a href="#oc">제6조의2</a>(오버클럭 및 하드웨어 조정)와 <a href="#a12-2">제12조의2</a>(AMD 구성 요소)가 새로 생겨요. 처음에는 꺼져 있는 사용 통계(제8조 제3항)도 여기에 들어 있어요.<br>• <b>2027년 1월 8일</b>: <a href="#a5">제5조 제4항 · 제5항</a>이 새로 생겨요. 게임과 함께 쓰는 책임은 사용자에게 있고, 게임사나 안티치트의 계정 정지 · 이용 제한 같은 조치는 판매자가 책임지지 않아요(판매자의 고의나 중대한 과실은 예외).<br>앱을 업데이트하면 바뀐 계약에 한 번 다시 동의해요.',
+   rev="2026년 12월 8일 개정", rev9="2026년 12월 9일 개정", rev27="2027년 1월 1일 개정", rev108="2027년 1월 8일 개정", toc="목차", imp="표시가 있는 조항(주황 테두리)은 꼭 읽어 주세요.",
    priv="개인정보 처리 안내", oss="오픈소스 라이선스", contact="판매자 정보와 문의",
    privsum="사용권 계약 제8조를 표로 정리했어요. 보내는 정보는 아래가 전부예요. 마지막 줄의 사전예약은 앱이 아니라 이 사이트에서 받고, 사용권 계약이 아니라 개인정보 처리방침(/privacy)을 따라요.",
    cols=["언제", "어디로", "보내는 것", "보관"],
@@ -243,7 +245,7 @@ OSS = [('<a href="https://github.com/AvaloniaUI/Avalonia">Avalonia</a>', "MIT"),
 def license_body(eula):
     s = K; t = LT
     head, secs = eula
-    toc, body = eula_html(secs, {R8: t["rev"], R9: t["rev9"], R27: t["rev27"]})
+    toc, body = eula_html(secs, {R8: t["rev"], R9: t["rev9"], R27: t["rev27"], R108: t["rev108"]})
     rows = "".join("<tr>" + "".join(f"<td>{c}</td>" for c in r) + "</tr>" for r in t["rows"])
     if len(t["ossuse"]) != len(OSS): raise SystemExit(f"license: ossuse has {len(t['ossuse'])} rows for {len(OSS)} components")
     oss = "".join(f"<tr><td>{a}</td><td>{b}</td><td>{u}</td></tr>" for (a, b), u in zip(OSS, t["ossuse"]))
