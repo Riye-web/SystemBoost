@@ -431,7 +431,9 @@ td.n{font-variant-numeric:tabular-nums;white-space:nowrap}
     public static (string Json, string Csv, string Html) WriteAll(string dir, string baseName, string title,
         IReadOnlyList<MeasureSessionInfo> sessions, MeasureHardware? hardware, DateTime exported, string appVersion)
     {
-        if (string.IsNullOrWhiteSpace(baseName) || baseName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        // Windows' list of invalid characters, plus both separators on every system (Linux allows "\\" in a name).
+        if (string.IsNullOrWhiteSpace(baseName) || baseName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+            baseName.IndexOfAny(new[] { '\\', '/', ':' }) >= 0 || baseName.Contains(".."))
             throw new ArgumentException("bad file name");
         Directory.CreateDirectory(dir);
         var json = Path.Combine(dir, baseName + ".json");
