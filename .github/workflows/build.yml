@@ -67,6 +67,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with: { fetch-depth: 0 }   # server tests rebuild earlier deployed servers from their commits (776dd71, af5b464)
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with: { global-json-file: global.json }
       # The app's account logic (accounts v2): input rules, recovery codes, reply parsing, the QR encoder.
