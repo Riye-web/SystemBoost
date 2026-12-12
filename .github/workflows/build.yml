@@ -164,6 +164,12 @@ jobs:
           Get-Content -Raw "$env:RUNNER_TEMP/samples.txt" | dotnet run --project native/sbfe2/tests/app-parser -c Release -p:Tfm=net10.0
           if ($LASTEXITCODE) { exit 1 }
       - run: dotnet run --project app/SystemBoost.Update.Tests -c Release
+      # Parts that read the real Windows (the running services and drivers; DPAPI and drive lists of the key tool): run on
+      # every push, so a machine like the release one finds a problem before a tag.
+      - run: dotnet run --project app/SystemBoost.GameCompat.Tests -c Release
+      - name: Signing key tool
+        working-directory: server/license-worker
+        run: node test_sign_keys.mjs
 
   # Tags only: the same checks the owner's release .cmd runs first (build\windows\prerelease_check.ps1). They install npm
   # packages and run tests, so they have a machine of their own: nothing of them is on the one that builds the installer.

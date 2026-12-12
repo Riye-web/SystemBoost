@@ -222,7 +222,7 @@ internal static class UnknownTests
             {
                 UnknownAntiCheat.Forget();
                 (UnknownAntiCheat.Details, UnknownAntiCheat.RunningServices) = (details, services);
-                if (OperatingSystem.IsWindows()) Check(UnknownAntiCheat.DefaultServices().Count > 50, "services read");
+                if (OperatingSystem.IsWindows()) { int read = UnknownAntiCheat.DefaultServices().Count; Check(read > 50, "services read: " + read); }
                 UnknownAntiCheat.Forget();
             });
         }

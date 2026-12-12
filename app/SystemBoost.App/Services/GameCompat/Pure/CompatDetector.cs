@@ -499,17 +499,23 @@ public static class UnknownAntiCheat
             var buf = IntPtr.Zero;
             try
             {
-                uint resume = 0;
-                EnumServicesStatusExW(scm, 0, WIN32_AND_DRIVERS, ACTIVE, IntPtr.Zero, 0, out uint need, out _, ref resume, null);
-                uint size = need + 8192;   // a service may have started in between
-                buf = Marshal.AllocHGlobal((int)size);
-                resume = 0;
-                if (!EnumServicesStatusExW(scm, 0, WIN32_AND_DRIVERS, ACTIVE, buf, size, out _, out uint n, ref resume, null)) return list;
+                // Windows gives at most 256 KB per call (ERROR_MORE_DATA and a resume point after that), so a PC with many
+                // services and drivers is read in parts; a single call came back empty there.
+                const int MaxBuffer = 256 * 1024, MoreData = 234;
+                buf = Marshal.AllocHGlobal(MaxBuffer);
                 int step = Marshal.SizeOf<ENUM_SERVICE>();
-                for (int i = 0; i < n; i++)
+                uint resume = 0;
+                for (int part = 0; part < 64; part++)
                 {
-                    var name = Marshal.PtrToStringUni(Marshal.PtrToStructure<ENUM_SERVICE>(buf + i * step).Name) ?? "";
-                    if (name.Length > 0) list.Add((name, FileOf(name)));
+                    bool ok = EnumServicesStatusExW(scm, 0, WIN32_AND_DRIVERS, ACTIVE, buf, MaxBuffer, out _, out uint n, ref resume, null);
+                    bool more = !ok && Marshal.GetLastWin32Error() == MoreData;
+                    if (!ok && !more) break;
+                    for (int i = 0; i < n; i++)
+                    {
+                        var name = Marshal.PtrToStringUni(Marshal.PtrToStructure<ENUM_SERVICE>(buf + i * step).Name) ?? "";
+                        if (name.Length > 0) list.Add((name, FileOf(name)));
+                    }
+                    if (!more) break;
                 }
             }
             finally { if (buf != IntPtr.Zero) Marshal.FreeHGlobal(buf); CloseServiceHandle(scm); }
