@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createPublicKey, generateKeyPairSync } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -29,7 +29,8 @@ assert.equal(KEY_DIR, "C:" + "\\" + "keys"); ok("the key folder is C:\\keys");
 
 if (process.platform !== "win32") console.log("skip  the key tool needs Windows");
 else {
-  const tmp = mkdtempSync(join(tmpdir(), "sb-signkeys-")), PASS = "열쇠 시험 correct horse 42", secrets = new Set([PASS, Buffer.from(PASS).toString("base64")]);
+  const tmp = realpathSync.native(mkdtempSync(join(tmpdir(), "sb-signkeys-"))),   // the long name: the tool compares real paths (a CI temp folder is RUNNER~1)
+    PASS = "열쇠 시험 correct horse 42", secrets = new Set([PASS, Buffer.from(PASS).toString("base64")]);
   try {
     const copy = name => {   // the tool and the files it changes, as before the first key
       const repo = join(tmp, name);
