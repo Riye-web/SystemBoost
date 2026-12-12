@@ -28,7 +28,7 @@ public static class Eula
     // Next (pending in terms.json until the release stamps it): Article 5(4) rewritten so the seller's liability for
     // its own fault and consumer rights stay, Articles 3(3), 9-2 (new), 10, 11(2) and 13; in force notice + 37 days.
     // terms_meta.mjs stamp rewrites this constant; do not edit it by hand.
-    public const string Version = "2026-12-11";
+    public const string Version = "2026-12-13";
 
     private static readonly TaskCompletionSource Done = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private static TermsRules.Record? _record = ReadRecord();
