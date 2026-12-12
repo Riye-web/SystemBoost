@@ -83,7 +83,7 @@ internal static class UnknownTests
         var top = Path.Combine(Path.GetTempPath(), "sb-unknown-" + Guid.NewGuid().ToString("N"));
         try
         {
-            UnknownAntiCheat.Details = f => Says.TryGetValue(Path.GetFileName(f), out var s) ? s : "";
+            UnknownAntiCheat.Details = f => Says.TryGetValue(f[(f.LastIndexOfAny(new[] { '\\', '/' }) + 1)..], out var s) ? s : "";   // Windows paths on any system
             string Game(string name, params string[] files)
             {
                 foreach (var f in files.Append(name + ".exe"))
