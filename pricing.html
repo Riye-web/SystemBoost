@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>요금제 · 환불 정책 · SystemBoost</title>
+<meta name="description" content="무료, 프로, 울트라, 산업 플랜의 가격과 기능, 결제 방법, 환불 정책.">
+<link rel="icon" type="image/png" href="favicon.png">
+<style>:root{--bg:#0b0b0c;--card:#141416;--line:#26262a;--txt:#ecebe8;--mut:#a3a29e;--or:#ff7a1a;--ul:#c79bff;--bz:#5ec8e0}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.65 system-ui,-apple-system,"Segoe UI","Malgun Gothic","Apple SD Gothic Neo","Hiragino Sans","Microsoft YaHei",sans-serif}
+a{color:inherit}
+.wrap{max-width:880px;margin:0 auto;padding:0 22px 40px}
+body.license .wrap{max-width:820px}
+header{padding:16px 0;display:flex;align-items:center;gap:14px;flex-wrap:wrap;border-bottom:1px solid var(--line);margin-bottom:8px}
+.brand{display:flex;align-items:center;gap:10px;text-decoration:none}
+.brand img{width:30px;height:30px}.brand b{font-size:18px}.brand b span{color:var(--or)}
+header nav{margin-left:auto;display:flex;gap:16px;font-size:14px;flex-wrap:wrap}
+header nav a{text-decoration:none;color:#b3b2ae;padding:4px 0}header nav a:hover,header nav a[aria-current]{color:var(--txt)}header nav a[aria-current]{border-bottom:2px solid var(--or)}
+@media(max-width:760px){header nav{order:3;width:100%;margin-left:0;flex-wrap:nowrap;overflow-x:auto;gap:14px;padding-bottom:6px;-webkit-overflow-scrolling:touch}header nav a{white-space:nowrap}header .btn.sm{margin-left:auto}}
+.hero{text-align:center;padding:48px 0 36px}
+.hero img{width:112px;height:112px;margin-bottom:18px}
+h1{font-size:clamp(28px,5vw,42px);line-height:1.25;margin:0 0 14px;letter-spacing:-.02em}
+h1 em{font-style:normal;color:var(--or)}
+.lead{color:var(--mut);max-width:600px;margin:0 auto 30px}
+.btn{display:inline-flex;align-items:center;gap:10px;background:var(--or);color:#111;font-weight:700;text-decoration:none;padding:15px 30px;border-radius:14px;font-size:17px}
+.btn:hover{filter:brightness(1.08)}
+/* non-Windows visitors: the main button becomes a plain notice */
+.btn.off{background:var(--card);color:var(--txt);border:1px solid var(--line);cursor:default}.btn.off:hover{filter:none}
+.ver{color:var(--mut);font-size:14px;margin-top:12px}
+.others{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin-top:22px}
+.others a{border:1px solid var(--line);background:var(--card);padding:9px 15px;border-radius:10px;text-decoration:none;font-size:14px}
+.others a:hover{border-color:var(--or)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin:24px 0 40px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px}
+.card h3{margin:0 0 6px;font-size:16px}.card p{margin:0;color:var(--mut);font-size:14px}
+h2{font-size:20px;margin:0 0 12px}
+.note{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-bottom:16px;font-size:15px}
+.note p{margin:6px 0;color:var(--mut)}.note b{color:var(--txt)}
+ol{margin:6px 0 0;padding-left:20px;color:var(--mut)}
+footer{color:var(--mut);font-size:13px;padding:30px 0 20px;border-top:1px solid var(--line);margin-top:30px}
+footer .tm{font-size:12px}
+footer .seller{margin-top:10px;font-size:12px}footer .seller b{color:var(--txt);font-weight:600}footer .seller .sr:not(:last-child)::after{content:" · "}
+table{width:100%;border-collapse:collapse;font-size:15px}th,td{padding:11px 8px;border-bottom:1px solid var(--line);text-align:center}th:first-child,td:first-child{text-align:left}
+th{color:var(--mut);font-weight:500;font-size:14px}td.p{color:var(--or)}td.n{color:#7d7c82}
+.discord{display:flex;align-items:center;gap:18px;flex-wrap:wrap;background:linear-gradient(135deg,#1b1530,#141416);border:1px solid #2e2650;border-radius:16px;padding:22px 24px;margin:34px 0 10px}
+.discord .t{flex:1;min-width:240px}.discord h2{margin:0 0 4px}.discord p{margin:0;color:var(--mut);font-size:15px}
+.btn.dcb{background:#5865F2;color:#fff}
+.news{background:linear-gradient(150deg,#1d140b,#141416 60%);border:1px solid #4a2c10;border-radius:16px;padding:22px 24px;margin:0 0 44px}
+.news .nh{display:flex;align-items:center;gap:10px;margin-bottom:12px}.news h2{margin:0}
+.news .nd{color:var(--mut);font-size:14px;margin:-6px 0 12px}
+.badge{background:var(--or);color:#111;font-weight:700;font-size:12px;border-radius:99px;padding:3px 10px}
+.ng{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+.ni{background:rgba(0,0,0,.25);border:1px solid var(--line);border-radius:12px;padding:16px}
+.ni h3{margin:0 0 6px;font-size:16px}.ni p{margin:0 0 6px;color:var(--mut);font-size:14px}.ni ul{margin:0;padding-left:18px;color:var(--mut);font-size:14px}.ni li{margin:3px 0}
+.ni a,.nf a,.fine a{color:var(--or)}
+.nf{color:var(--mut);font-size:13px;margin:14px 0 0}
+.agr{background:var(--card);border:1px solid #4a2c10;border-left:4px solid var(--or);border-radius:16px;padding:20px 24px}
+.agr .nh{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}.agr h2{margin:0}
+.agr p{margin:6px 0;color:var(--mut);font-size:15px}.agr p b{color:var(--txt)}
+.agr ul{margin:8px 0 10px;padding-left:20px;color:var(--mut);font-size:14px}.agr li{margin:6px 0}
+.agr a{color:var(--or)}
+
+.gw{max-width:760px;margin:10px auto 0;text-align:left;background:#141416;border:1px solid #2a2a2e;border-left:3px solid #FF7A1A;border-radius:12px;padding:16px 20px;font-size:14.5px;line-height:1.7}
+.gw b{color:#FF7A1A;display:block;margin-bottom:6px}
+.gw p{margin:6px 0;color:#e8e8ea}
+.gw a{color:#FF7A1A}
+.pl{color:var(--mut);margin:-4px 0 14px;font-size:15px}
+.tiers{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.tier{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px}
+.tier .tn{color:var(--mut);font-size:14px}.tier .tp{font-size:26px;font-weight:800;margin:2px 0}.tier .tp small{font-size:14px;color:var(--mut);font-weight:500}
+.tier .ts{color:var(--mut);font-size:13px}
+.tier.hot{border-color:#6a3a14}.tier.hot .tp{color:var(--or)}
+.tier.ultra{border-color:#4b2f6e;background:linear-gradient(160deg,#1c1626,#141416)}.tier.ultra .tp{color:var(--ul)}
+th.ph{color:var(--or)}th.uh{color:var(--ul)}td.u{color:var(--ul)}
+.w{display:inline-block;font-size:11px;color:var(--mut);border:1px solid var(--line);border-radius:6px;padding:0 6px;margin-left:4px;vertical-align:1px}
+.ocn{display:block;font-size:12px;margin-top:2px}
+.tbl{overflow-x:auto;padding:6px 16px 4px;margin-top:12px}.tbl table{min-width:560px}
+.fine{color:var(--mut);font-size:14px;margin:14px 0 42px;padding-left:18px}.fine li{margin:4px 0}.fine b{color:var(--txt)}
+/* license page */
+body.license h1{font-size:30px;margin:26px 0 4px}
+body.license .date{color:var(--mut);font-size:14px;margin-bottom:20px}
+body.license a{color:var(--or)}body.license header a{color:inherit}body.license header nav a{color:var(--mut)}
+body.license .toc{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 20px;font-size:15px}
+body.license .toc a{color:var(--txt);text-decoration:none}
+body.license h2{font-size:19px;margin:34px 0 8px;padding-top:8px;border-top:1px solid var(--line);scroll-margin-top:12px}
+body.license p{margin:6px 0;color:#cfcdc9}
+p .no{color:var(--or);font-weight:700}
+p.imp{border-left:3px solid var(--or);background:#1a1410;padding:6px 12px;border-radius:6px;color:var(--txt)!important}
+p.chg{border-left:3px solid var(--ul);background:#17121f;padding:6px 12px;border-radius:6px;color:var(--txt)!important}
+p.cont{padding-left:18px}
+.rev{display:inline-block;font-size:11px;background:var(--ul);color:#111;border-radius:99px;padding:1px 8px;margin-left:4px;font-weight:700}
+.revbox{background:#17121f;border:1px solid #4b2f6e;border-radius:14px;padding:14px 18px;margin:0 0 18px;font-size:15px;color:#d8d4e0}
+body.license p.note{color:var(--mut);font-size:14px;background:none;border:0;padding:0}
+.sum{background:var(--card);border-left:3px solid var(--or);border-radius:8px;padding:10px 16px;margin:10px 0;font-size:15px}
+body.license .tbl{padding:0}body.license table{font-size:14px}body.license th,body.license td{text-align:left;vertical-align:top;padding:9px 8px}
+th.bh{color:var(--bz)}td.b{color:var(--bz)}
+.tier.biz{border-color:#1f4f5e;background:linear-gradient(160deg,#122026,#141416)}.tier.biz .tp{color:var(--bz)}
+.tier .tn .w{margin-left:4px}
+h3.bt{margin:22px 0 8px;font-size:17px}
+table.bund td:first-child{font-weight:600}
+/* shared layout (all pages) */
+.wrap{max-width:960px}
+.skip{position:absolute;left:-9999px;top:8px;background:var(--or);color:#111;padding:8px 14px;border-radius:8px;z-index:99;font-weight:700}
+.skip:focus{left:12px}
+a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var(--or);outline-offset:2px;border-radius:4px}
+.btn.sm{padding:8px 16px;font-size:14px;border-radius:10px}
+main a{color:var(--or)}main .btn,main a.card{color:inherit}main .btn.main,main .btn.sm{color:#111}main .btn.dcb{color:#fff}
+.pagehead{padding:34px 0 10px}.pagehead h1{font-size:clamp(26px,4.4vw,36px)}.pagehead p{color:var(--mut);margin:0;max-width:680px}
+.sec{margin:34px 0;scroll-margin-top:12px}.sec h2{font-size:22px;margin:0 0 12px}.sec h3{font-size:17px;margin:20px 0 8px}
+.sec ul,.sec ol{color:#d3d1cc;padding-left:20px}.sec li{margin:6px 0}
+.lead2{color:#c9c7c2;margin:0 0 14px}
+.more{margin:14px 0 0}.fine{color:var(--mut);font-size:14px}
+.grid a.card{text-decoration:none;display:block}.grid a.card:hover{border-color:var(--or)}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
+.two .card ul{font-size:15px;color:#d3d1cc;margin:6px 0 0;padding-left:18px}
+.state{background:#1a1410;border:1px solid #4a2c10;border-left:4px solid var(--or);border-radius:12px;padding:16px 20px;margin:0 0 16px}
+.state b{font-size:17px}.state p{margin:8px 0 0;color:#d3d1cc}
+.tag{display:inline-block;font-size:13px;color:var(--or);border:1px solid #4a2c10;border-radius:99px;padding:2px 10px;margin:-4px 0 4px}
+.feat{border-top:1px solid var(--line);padding-top:24px}
+.toc2{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 6px}.toc2 a{font-size:14px;text-decoration:none;border:1px solid var(--line);background:var(--card);border-radius:99px;padding:5px 12px;color:var(--txt)}.toc2 a:hover{border-color:var(--or)}
+.tbl{overflow-x:auto}main .tbl table{min-width:520px}main .tbl td,main .tbl th{text-align:left;vertical-align:top}
+.card.tbl td:not(:first-child),.card.tbl th:not(:first-child){text-align:center}
+.flow{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;counter-reset:f}
+.flow li{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;counter-increment:f;margin:0}
+.flow li b{display:block;color:var(--or);margin-bottom:4px}.flow li b::before{content:counter(f) ". "}.flow li span{color:#d3d1cc;font-size:15px}
+.steps li{margin:8px 0}
+.dlbox{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;align-items:start}.dlbox .others{justify-content:flex-start}
+.notes h2.rel{font-size:21px;margin:34px 0 8px;padding-top:14px;border-top:1px solid var(--line);scroll-margin-top:12px}.notes h3{font-size:16px;margin:16px 0 6px}
+.notes p,.notes li{color:#d3d1cc;font-size:15px}.notes ul{padding-left:20px}code{background:#1c1c20;border-radius:5px;padding:1px 5px;font-size:.92em}
+.faq details{background:var(--card);border:1px solid var(--line);border-radius:12px;margin:8px 0;padding:0 16px}
+.faq summary{cursor:pointer;padding:14px 0;font-weight:600}.faq details p{margin:0 0 14px;color:#d3d1cc}
+details.orig{margin-top:14px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:6px 16px}details.orig summary{cursor:pointer;padding:8px 0}details.orig p{color:#d3d1cc;font-size:14px}
+footer .fcols{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:16px;margin-bottom:14px}
+footer .fcols b{color:var(--txt);font-size:14px}footer .fcols ul{list-style:none;padding:0;margin:6px 0 0}footer .fcols li{margin:4px 0}footer a{color:#c9c7c2}
+@media(max-width:520px){.wrap{padding:0 16px 32px}.hero{padding:30px 0 24px}.hero img{width:84px;height:84px}.btn{padding:13px 22px;font-size:16px}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
+/* nothing may widen the page on a phone: wide tables scroll inside their box, long words wrap */
+header nav{min-width:0}main{display:block;min-width:0}.tbl{max-width:100%}body{overflow-wrap:anywhere}html,body{overflow-x:hidden}
+.buyrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px}.buy{background:var(--or);color:#111;border:0;border-radius:10px;padding:8px 14px;font:inherit;font-size:14px;font-weight:700;cursor:pointer}.buy:disabled{background:var(--line);color:var(--mut);cursor:not-allowed}
+.state[data-state=unknown]{border-left-color:var(--mut)}
+[data-seller] .sr b{font-weight:600}.card [data-seller] .sr{display:block;margin:4px 0}.swipe{display:none;color:var(--mut);font-size:14px;margin:10px 0 0}@media(max-width:640px){.swipe{display:block}}
+</style>
+</head>
+<body class="pricing">
+<div class="wrap" id="root"><a class="skip" href="#main">본문으로 건너뛰기</a><header><a class="brand" href="./"><img src="icon.png" alt="" width="30" height="30"><b>System<span>Boost</span></b></a><nav aria-label="사이트 메뉴"><a href="features.html">기능</a><a href="performance.html">성능</a><a href="tech.html">기술 · 사양</a><a href="safety.html#compat">게임 호환성</a><a href="safety.html">안전성</a><a href="pricing.html" aria-current="page">요금제</a><a href="changelog.html">업데이트</a><a href="support.html">고객지원</a></nav><a class="btn sm" href="./#download">다운로드</a></header>
+<main id="main"><div class="pagehead"><h1>가격 및 상품 비교</h1><p>무료 플랜으로 기본 기능을 계속 쓸 수 있어요. 유료 플랜에만 있는 기능은 구매 전에 써 볼 수 없어서, 무료로 내 PC에서 먼저 확인해 보세요.</p></div>
+<section class="sec" id="sale"><h2>지금 결제할 수 있나요?</h2>
+<div class="state" id="sale-state" data-state="unknown" role="status" aria-live="polite"><b>판매 상태를 확인하지 못했어요</b><p>지금 결제할 수 있는지는 앱의 ★ 플랜 화면에서 확인해 주세요. 무료 플랜은 언제든 받아서 쓸 수 있어요.</p></div>
+<p class="fine" id="sale-note" hidden></p>
+<p class="fine">이 상태는 페이지를 열 때 판매자 서버에서 읽어요. 사기 버튼은 서버가 그 플랜을 지금 살 수 있다고 답할 때만 켜져요. 바뀐 소식은 <a href="https://discord.gg/zUyeV2SJwm">공식 디스코드</a>에 알려요.</p>
+</section>
+<section class="sec" id="plans"><h2>플랜과 가격</h2>
+<div class="state" data-note="blocked" role="note"><b>안티치트가 있는 게임에서는 프레임 생성과 업스케일이 켜지지 않아요. 유료 플랜을 사도 같아요.</b><p>목록에 있는 인기 게임 15개(League of Legends, VALORANT, PUBG: BATTLEGROUNDS, 메이플스토리, 로스트아크, Overwatch 2, Fortnite, Apex Legends, Counter-Strike 2, Dota 2, 원신 (Genshin Impact), ELDEN RING, WARDOGS, Once Human, Escape from Tarkov)는 지금 모두 막혀 있어요. 목록은 바뀔 수 있으니, 사기 전에 <a href="safety.html#compat">막힌 게임 목록</a>과 앱의 ‘호환성 검사’에서 내 게임을 먼저 확인해 주세요.</p></div>
+<div class="tiers"><div class="tier"><div class="tn">무료</div><div class="tp">₩0</div><div class="ts">키 없이 바로 · 프레임 생성 2배, 업스케일, 게임 부스트, 모니터링</div></div><div class="tier hot"><div class="tn">프로</div><div class="tp">₩2,900<small> / 월</small></div><div class="ts">또는 ₩19,900 / 년 (월 ₩1,658꼴) · 자동 · 3 · 4배와 품질 모드</div><div class="buyrow"><button type="button" class="buy" data-buy="monthly" disabled>프로 월간 사기</button><span class="w" data-sale-plan="monthly">확인하지 못함</span></div><div class="buyrow"><button type="button" class="buy" data-buy="yearly" disabled>프로 연간 사기</button><span class="w" data-sale-plan="yearly">확인하지 못함</span></div></div><div class="tier ultra"><div class="tn">울트라</div><div class="tp">₩8,900<small> / 월</small></div><div class="ts">또는 ₩59,900 / 년 (월 ₩4,991꼴) · 6 · 8배, 듀얼 GPU, 오버클럭, PC 맞춤 추천</div><div class="buyrow"><button type="button" class="buy" data-buy="ultra_monthly" disabled>울트라 월간 사기</button><span class="w" data-sale-plan="ultra_monthly">확인하지 못함</span></div><div class="buyrow"><button type="button" class="buy" data-buy="ultra_yearly" disabled>울트라 연간 사기</button><span class="w" data-sale-plan="ultra_yearly">확인하지 못함</span></div></div><div class="tier biz"><div class="tn">산업</div><div class="tp">₩12,900<small> / 월</small></div><div class="ts">또는 ₩89,900 / 년 (월 ₩7,491꼴) · 울트라 + 방송 · 업무 모드</div><div class="buyrow"><button type="button" class="buy" data-buy="biz_monthly" disabled>산업 월간 사기</button><span class="w" data-sale-plan="biz_monthly">확인하지 못함</span></div><div class="buyrow"><button type="button" class="buy" data-buy="biz_yearly" disabled>산업 연간 사기</button><span class="w" data-sale-plan="biz_yearly">확인하지 못함</span></div></div></div>
+<p class="swipe">표를 옆으로 밀면 울트라와 산업 플랜도 보여요.</p>
+<div class="card tbl"><table><tr><th>기능</th><th>무료</th><th class="ph">프로</th><th class="uh">울트라</th><th class="bh">산업</th></tr><tr><td>프레임 생성 배수</td><td class="">2배</td><td class="p">자동 · 2 · 3 · 4배</td><td class="u">자동 · 2 · 3 · 4 · 6 · 8배</td><td class="b">자동 · 2 · 3 · 4 · 6 · 8배</td></tr><tr><td>품질 모드</td><td class="">저사양 · 성능 · 균형</td><td class="p">저사양 · 성능 · 균형 · 품질</td><td class="u">저사양 · 성능 · 균형 · 품질</td><td class="b">저사양 · 성능 · 균형 · 품질</td></tr><tr><td>업스케일링 + 선명화</td><td class="">●</td><td class="p">●</td><td class="u">●</td><td class="b">●</td></tr><tr><td>게임 부스트</td><td class="">●</td><td class="p">●</td><td class="u">●</td><td class="b">●</td></tr><tr><td>모니터링 · 벤치마크</td><td class="">●</td><td class="p">●</td><td class="u">●</td><td class="b">●</td></tr><tr><td>자원 분배 (사용량 그래프 · 우선/낮춤)</td><td class="">●</td><td class="p">●</td><td class="u">●</td><td class="b">●</td></tr><tr><td>자원 분배 · CPU 최대 사용량 제한</td><td class="n" aria-label="없음">—</td><td class="p">●</td><td class="u">●</td><td class="b">●</td></tr><tr><td>듀얼 GPU (내장 + 외장 그래픽이 모두 있는 PC만)</td><td class="n" aria-label="없음">—</td><td class="n" aria-label="없음">—</td><td class="u">●</td><td class="b">●</td></tr><tr><td>게임별 자동 최적화 (측정해서 효과 있는 것만)</td><td class="n" aria-label="없음">—</td><td class="n" aria-label="없음">—</td><td class="u">●</td><td class="b">●</td></tr><tr><td>GPU 오버클럭 / 전력 제한 (Windows, NVIDIA만)</td><td class="n" aria-label="없음">—</td><td class="n" aria-label="없음">—</td><td class="u">●</td><td class="b">●</td></tr><tr><td>PC 맞춤 추천 (사양 측정 · 벤치마크 · 한 번에 적용)</td><td class="n" aria-label="없음">—</td><td class="n" aria-label="없음">—</td><td class="u">●</td><td class="b">●</td></tr><tr><td>방송 모드 (방송 프로그램 우선 · 방송 중 알림 끄기)</td><td class="n" aria-label="없음">—</td><td class="n" aria-label="없음">—</td><td class="n" aria-label="없음">—</td><td class="b">●</td></tr><tr><td>업무 모드 (화상 회의 · 업무 프로그램 우선)</td><td class="n" aria-label="없음">—</td><td class="n" aria-label="없음">—</td><td class="n" aria-label="없음">—</td><td class="b">●</td></tr><tr><td>시작 프로그램 정리</td><td class="n" aria-label="없음">—</td><td class="n" aria-label="없음">—</td><td class="n" aria-label="없음">—</td><td class="b">●</td></tr></table></div>
+<p class="fine">오버클럭 / 전력 제한은 NVIDIA 그래픽카드만 돼요. 산업 키는 0.8.10 이상에서 써요. 이미 받은 프리미엄 키는 그대로 프로로 써요.</p>
+</section>
+<section class="sec" id="bundles"><h2>5대 · 10대 묶음 키</h2>
+<div class="card tbl"><table class="bund"><tr><th>플랜</th><th>5대 (연간)</th><th>10대 (연간)</th></tr><tr><td class="p">프로</td><td>₩84,500 <span class="w">대당 ₩16,900</span><div class="buyrow"><button type="button" class="buy" data-buy="yearly_x5" disabled>5대 사기</button><span class="w" data-sale-plan="yearly_x5">확인하지 못함</span></div></td><td>₩149,000 <span class="w">대당 ₩14,900</span><div class="buyrow"><button type="button" class="buy" data-buy="yearly_x10" disabled>10대 사기</button><span class="w" data-sale-plan="yearly_x10">확인하지 못함</span></div></td></tr><tr><td class="u">울트라</td><td>₩254,500 <span class="w">대당 ₩50,900</span><div class="buyrow"><button type="button" class="buy" data-buy="ultra_yearly_x5" disabled>5대 사기</button><span class="w" data-sale-plan="ultra_yearly_x5">확인하지 못함</span></div></td><td>₩449,000 <span class="w">대당 ₩44,900</span><div class="buyrow"><button type="button" class="buy" data-buy="ultra_yearly_x10" disabled>10대 사기</button><span class="w" data-sale-plan="ultra_yearly_x10">확인하지 못함</span></div></td></tr><tr><td class="b">산업</td><td>₩382,000 <span class="w">대당 ₩76,400</span><div class="buyrow"><button type="button" class="buy" data-buy="biz_yearly_x5" disabled>5대 사기</button><span class="w" data-sale-plan="biz_yearly_x5">확인하지 못함</span></div></td><td>₩674,000 <span class="w">대당 ₩67,400</span><div class="buyrow"><button type="button" class="buy" data-buy="biz_yearly_x10" disabled>10대 사기</button><span class="w" data-sale-plan="biz_yearly_x10">확인하지 못함</span></div></td></tr></table></div>
+<p class="fine">같은 플랜의 연간 키 5개나 10개를 한 번에 사요. 키 하나에 PC 한 대이고, 회사 업무용 PC나 가족 PC처럼 구매자가 관리하는 PC에 써요. 판매자가 직접 확인하는 결제로만 팔고, 자동 결제와 할인 티켓은 없어요.</p>
+</section>
+<section class="sec" id="buy"><h2>사는 방법</h2>
+<p class="lead2">결제는 이 사이트가 아니라 앱 안에서만 해요.</p>
+<ol><li><a href="./#download">SystemBoost를 받아</a> 설치하고, ‘호환성 검사’에서 이 PC에서 쓸 수 있는 기능을 먼저 확인해요.</li><li>왼쪽 ‘★ 플랜’에서 플랜을 고르고, 열려 있는 결제 방법을 눌러요.</li><li>결제가 확인되면 키가 앱에 등록돼요. 직접 결제는 입금을 알린 때부터 24시간 안에 판매자가 확인해요.</li></ol>
+</section>
+<section class="sec" id="pay"><h2>결제와 키</h2>
+<ul><li>결제가 확인되면 라이선스 키가 앱에 등록돼요. 키 하나는 PC 한 대에서 써요.</li><li>직접 결제로 산 키는 자동으로 결제되지 않아요. 기간이 끝나면 무료 플랜으로 돌아가요.</li><li>카드 정기구독(지금은 열려 있지 않아요. 열리면 맨 위의 판매 상태에 나와요): 해지할 때까지 기간마다 자동으로 결제되고 키도 자동으로 연장돼요. 해지하면 다음 결제가 멈추고, 이미 결제한 기간까지 쓴 뒤 무료 플랜으로 돌아가요.</li><li>추천 코드나 초대 코드는 ★ 플랜 화면과 계정 메뉴에서 넣어요. 초대 보상인 할인 티켓은 직접 결제에만 쓸 수 있어요.</li></ul>
+</section>
+<section class="sec" id="refund"><h2>환불 정책</h2>
+<p class="lead2">사용권 계약 제9조와 제9조의2를 요약했어요. 요약과 계약이 다르면 구매자에게 유리한 쪽을 따르고, 법령이 더 유리하면 법령을 따라요.</p>
+<ul><li>키를 받은 날부터 <b>7일 안에</b> 청약을 철회하면, 키를 <b>이미 썼더라도 낸 돈을 모두</b> 돌려드려요(제9조).</li><li>판매자가 구매할 때 쓸 수 있던 기능이나 게임을 나중에 막거나 없애면, 바뀐 날부터 <b>30일 안에</b> 요청해 주세요. 지금 이용 기간에 낸 돈을 3영업일 안에 모두 돌려드려요. 법이 정한 권리는 이와 별개로 그대로예요.</li><li>표시 · 광고와 다르면 받은 날부터 3개월 안에, 그 사실을 안 날부터 30일 안에 철회할 수 있어요(제9조 제3항).</li><li>청약철회한 대금은 철회한 날부터 3영업일 안에 돌려주고, 카드 결제는 결제 취소를 요청해요(제9조의2 제1항).</li><li>월간 · 연간 키와 카드 구독은 기간 중에도 해지하고 남은 기간의 환급을 요청할 수 있어요. 금액은 관계 법령과 소비자분쟁해결기준을 따라요(제9조의2 제2항).</li><li>판매자의 잘못으로 유료 기능을 쓸 수 없게 되면 남은 기간의 대금 등을 돌려줘요(제9조의2 제3항).</li><li>환불이 끝나면 그 키는 막혀요(제9조 제4항).</li></ul><p class="fine">제9조의2는 2027년 1월 17일부터 시행돼요. 그 전에도 법령이 소비자에게 보장하는 청약철회 · 해지 · 환급의 권리는 그대로예요.</p><details class="orig"><summary>계약 원문 보기 (제9조, 제9조의2)</summary><h3>제9조 (구매와 청약철회)</h3><p>1. 사용자는 키를 받은 날부터 7일 이내에 청약을 철회할 수 있습니다. 키를 등록하거나 유료 기능을 쓴 뒤에도 같습니다. 판매자는 어떤 구매인지 확인하는 것 말고는 조건을 붙이지 않고, 받은 대금을 모두 돌려줍니다.</p><p>2. 판매자는 구매 전에 쓸 수 있는 무료 플랜을 제공합니다. 유료 플랜에만 있는 기능은 구매 전에 써 볼 수 없습니다.</p><p>3. 프로그램이 표시나 광고의 내용과 다르거나 계약과 다르게 제공된 경우, 사용자는 받은 날부터 3개월 이내, 그 사실을 안 날 또는 알 수 있었던 날부터 30일 이내에 청약을 철회할 수 있습니다.</p><p>4. 환불이 끝나면 판매자는 해당 키를 막습니다.</p><p>5. 청약철회와 환불 문의는 앱이나 도움말 페이지의 고객센터, 또는 판매 페이지에 표시한 연락처로 보냅니다.</p><h3>제9조의2 (환급과 중도 해지)</h3><p>1. 판매자는 청약철회나 계약 해지에 따라 대금을 돌려줄 때 지체 없이 돌려주며, 청약철회의 경우 청약철회를 한 날부터 3영업일 안에 돌려줍니다. 카드로 결제한 대금은 결제 대행사나 카드사에 결제 취소를 요청합니다. 늦게 돌려주면 관계 법령이 정한 지연배상금을 함께 지급합니다.</p><p>2. 월간 키, 연간 키, 카드 구독처럼 기간을 정해 산 키의 사용자는 그 기간 중에도 계약을 해지할 수 있습니다. 해지하면서 남은 기간의 대금을 돌려받기를 요청하면, 판매자는 관계 법령과 공정거래위원회 고시(소비자분쟁해결기준)를 따라 돌려줄 금액을 정해 돌려줍니다.</p><p>3. 판매자의 귀책사유로 유료 기능을 쓸 수 없게 되어 사용자가 계약을 해지하면, 판매자는 관계 법령과 제2항의 기준에 따라 남은 기간의 대금 등을 돌려줍니다.</p><p>4. 구매할 때 쓸 수 있던 게임이나 기능을 그 뒤에 판매자가 막거나 없앤 경우(게임 호환성 목록의 변경, 원격 기능 스위치, 새 버전 등), 사용자가 바뀐 날부터 30일 안에 요청하면 판매자는 그때의 이용 기간에 대해 받은 대금을 모두, 요청한 날부터 3영업일 안에 돌려줍니다. 카드 구독이면 다음 자동 결제도 끝내고, 바뀐 날 뒤에 자동 결제된 대금도 모두 돌려줍니다. 30일이 지난 뒤에도 제2항과 제3항, 관계 법령이 정한 사용자의 권리는 그대로입니다.</p><p>5. 이 계약의 어떤 조항도 관계 법령이 소비자에게 보장하는 청약철회, 계약 해지, 환급, 손해배상 청구의 권리를 배제하거나 제한하지 않습니다. 이 계약보다 관계 법령이 소비자에게 유리하면 관계 법령을 따릅니다.</p><p><a href="license.html#a9">사용권 계약 전문에서 보기</a></p></details>
+<p>청약철회와 환불 문의: 앱의 고객센터, 또는 <a href="https://discord.gg/zUyeV2SJwm">공식 디스코드</a> #help. 키 전체를 공개 채널에 올리지 마세요.</p>
+</section>
+<section class="sec" id="seller-info"><h2>판매자 정보</h2><div class="card"><div data-seller hidden></div><p data-seller-missing>판매자 정보를 아직 불러오지 못했어요. 그동안에는 유료 플랜을 살 수 없어요. 앱의 ‘고객센터’와 <a href="https://systemboost-license.euning97.workers.dev/help">판매자 서버의 도움말 페이지</a>에도 같은 정보가 있어요.</p></div></section>
+</main><footer><div class="fcols"><div><b>제품</b><ul><li><a href="features.html">기능별 설명</a></li><li><a href="performance.html">성능</a></li><li><a href="tech.html">기술 소개 · 지원 하드웨어</a></li><li><a href="./#download">다운로드</a></li></ul></div><div><b>안내</b><ul><li><a href="safety.html">안전성 안내</a></li><li><a href="safety.html#compat">게임 호환성</a></li><li><a href="pricing.html">요금제</a></li><li><a href="changelog.html">업데이트 내역</a></li></ul></div><div><b>정책</b><ul><li><a href="license.html">이용약관(사용권 계약)</a></li><li><a href="license.html#privacy">개인정보 처리 안내</a></li><li><a href="pricing.html#refund">환불 정책</a></li><li><a href="license.html#oss">오픈소스 라이선스</a></li></ul></div><div><b>지원</b><ul><li><a href="support.html">고객지원</a></li><li><a href="support.html#faq">자주 묻는 질문</a></li><li><a href="support.html#status">서비스 상태</a></li><li><a href="https://discord.gg/zUyeV2SJwm">공식 디스코드</a></li></ul></div></div><p>SystemBoost · 판매자 Riye · 대한민국에서만 판매해요. 가격은 원화(KRW) 기준이에요.</p><p>공식 다운로드는 이 사이트와 <a href="https://github.com/Riye-web/SystemBoost/releases">GitHub Releases</a>뿐이에요. 다른 곳에 올라온 파일은 받지 마세요. 운영진은 디스코드 DM으로 먼저 연락하지 않고, 앱의 ★ 플랜 화면이 열어 주는 결제 페이지 말고 다른 곳에서 결제를 요구하지 않아요.</p><p class="tm">NVIDIA는 NVIDIA Corporation의, AMD, Radeon은 Advanced Micro Devices, Inc.의, Intel은 Intel Corporation의, Windows는 Microsoft Corporation의 상표예요. SystemBoost는 이 회사들과 제휴하거나 승인받지 않았어요. 그 밖에 나오는 회사명과 제품명, 게임과 안티치트 이름(Discord, GitHub, 게임 호환성 목록의 게임 등)도 각 소유자의 상표이고, 호환 대상이나 쓰는 서비스를 가리키려고만 써요.</p><div class="seller" data-seller hidden></div></footer></div>
+<script>
+// The sales state on pricing.html, read from the licence server's GET /status ("state", server/license-worker README).
+// The page itself is written in the safe state (nothing for sale, "not checked"), and this only ever opens a button the
+// server names: products[plan].buy with a method this page knows, while the overall state allows sales. No answer in
+// time, an error, an older server without "state", or a code this page does not know: back to the safe state.
+// Buying happens in the app, which orders through /order: a plan opens here only when /status also names it under
+// "methods" (what /order takes), the rule of the app's Services/SalesState.cs. Something only a payment company sells
+// stays closed on both. Nothing opens either while the seller's details (GET /seller) are missing: name, address and
+// a way to reach the seller, as the app's SellerInfo.EnoughToSell.
+(function () {
+  const API = "https://systemboost-license.euning97.workers.dev/status", SELLER = "https://systemboost-license.euning97.workers.dev/seller", WAIT_MS = 6000, AGAIN_MS = 60000;
+  const METHODS = { manual: "직접 결제", card: "카드 결제", subscription: "정기구독" };
+  const STATES = {
+    preparing: ["판매 준비 중", "아직 유료 플랜을 팔지 않아요. 무료 플랜은 받아서 쓸 수 있어요."],
+    free: ["무료 다운로드 가능", "지금 열린 결제 방법이 없어요. 무료 플랜은 받아서 쓸 수 있어요."],
+    manual: ["수동 결제 가능", "판매자가 직접 확인하는 결제(계좌이체 등)를 받아요. 입금을 알린 때부터 24시간 안에 확인하고 키를 보내요. 자동으로 다시 결제되지 않아요."],
+    card: ["카드 결제 가능", "카드로 한 번 결제하는 이용권을 살 수 있어요. 자동으로 다시 결제되지 않아요."],
+    subscription: ["정기구독 가능", "카드 정기구독을 시작할 수 있어요. 해지할 때까지 기간마다 자동으로 결제돼요."],
+    paused: ["신규 판매 일시 중단", "새로 사는 것을 잠시 멈췄어요. 이미 산 키와 구독, 환불, 고객센터는 그대로예요."],
+    maintenance: ["점검 중", "점검하는 동안 새로 살 수 없어요. 이미 산 키와 구독은 그대로예요."],
+  };
+  const OPEN = ["manual", "card", "subscription"], has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  const box = document.getElementById("sale-state"), title = box && box.querySelector("b"), text = box && box.querySelector("p"), note = document.getElementById("sale-note");
+  if (!box) return;
+  const safe = { title: title.textContent, text: text.textContent };
+  let last = 0, run = 0;
+  function plans(open) {   // open: {plan: [method names]}
+    document.querySelectorAll("[data-buy]").forEach(b => { b.disabled = !has(open, b.dataset.buy); });
+    document.querySelectorAll("[data-sale-plan]").forEach(e => { const p = e.dataset.salePlan; e.textContent = has(open, p) ? open[p].join(" · ") : box.dataset.state === "unknown" ? "확인하지 못함" : "지금은 살 수 없어요"; });
+  }
+  function unknown() { box.dataset.state = "unknown"; title.textContent = safe.title; text.textContent = safe.text; note.hidden = true; note.textContent = ""; plans({}); }
+  const APP_ORDERS = { manual: "manual", subscription: "card" };   // method here -> its name in /status "methods"
+  function show(s, orders, seller) {
+    const open = {};
+    if (OPEN.includes(s.code) && seller) for (const p of Object.keys(s.products)) {
+      const x = s.products[p];
+      if (!x || x.buy !== true || !Array.isArray(x.methods)) continue;
+      const m = x.methods.filter(k => has(METHODS, k) && has(APP_ORDERS, k) && orders && Array.isArray(orders[APP_ORDERS[k]]) && orders[APP_ORDERS[k]].includes(p)).map(k => METHODS[k]);
+      if (m.length) open[p] = m;
+    }
+    const closed = OPEN.includes(s.code) && !Object.keys(open).length;   // selling, but nothing the app can sell now
+    // named after what can be bought in the app now, not after the best method the server has for anyone
+    const code = closed || !OPEN.includes(s.code) ? s.code : Object.values(open).some(m => m.includes(METHODS.subscription)) ? "subscription" : "manual";
+    box.dataset.state = closed ? "closed" : code;
+    title.textContent = closed ? "지금은 살 수 없어요" : STATES[code][0];
+    text.textContent = !closed ? STATES[code][1] : seller ? "앱에서 살 수 있는 결제 방법이 아직 열려 있지 않아요. 무료 플랜은 받아서 쓸 수 있어요."
+      : "판매자 정보를 확인하지 못해서 결제를 열지 않았어요. 무료 플랜은 받아서 쓸 수 있어요.";
+    const n = typeof s.note === "string" ? s.note.trim().slice(0, 200) : "";
+    note.textContent = n ? "판매자 안내: " + n : ""; note.hidden = !n;
+    plans(open);
+  }
+  async function check() {
+    const me = ++run, stop = new AbortController(), timer = setTimeout(() => stop.abort(), WAIT_MS);
+    const get = async url => { try { const r = await fetch(url, { signal: stop.signal, credentials: "omit" }); return r.ok ? await r.json() : null; } catch (e) { return null; } };
+    const [status, who] = await Promise.all([get(API), get(SELLER)]), s = status && status.state;
+    const said = k => who && typeof who === "object" && typeof who[k] === "string" && who[k].trim() !== "";
+    const seller = said("name") && said("address") && (said("email") || said("phone"));
+    clearTimeout(timer);
+    if (me !== run) return;   // a later check has started
+    last = Date.now();
+    if (s && typeof s === "object" && typeof s.code === "string" && has(STATES, s.code) && s.products && typeof s.products === "object") show(s, status.methods, seller); else unknown();
+  }
+  // enabled: the steps to buy in the app (there is no checkout on this site)
+  document.addEventListener("click", e => { const b = e.target.closest && e.target.closest("[data-buy]"); if (b && !b.disabled) location.hash = "buy"; });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - last > AGAIN_MS) check(); });
+  unknown();
+  check();
+})();
+</script>
+<script>
+(function () {
+  const boxes = document.querySelectorAll("[data-seller]"); if (!boxes.length) return;
+  const F = [["name", "상호"], ["rep", "대표자"], ["address", "주소"], ["phone", "전화번호"], ["email", "전자우편주소"],
+             ["bizNo", "사업자등록번호"], ["mailOrderNo", "통신판매업 신고번호"], ["hours", "운영 시간"]];
+  fetch("https://systemboost-license.euning97.workers.dev/seller", { cache: "no-store" }).then(r => r.ok ? r.json() : null).then(j => {
+    if (!j || typeof j !== "object") return;
+    for (const box of boxes) {
+      for (const [k, label] of F) {
+        const v = typeof j[k] === "string" || typeof j[k] === "number" ? String(j[k]).trim() : "";
+        if (!v) continue;
+        const row = document.createElement("span"), b = document.createElement("b");
+        row.className = "sr"; b.textContent = label; row.append(b, " " + v); box.appendChild(row);
+      }
+      box.hidden = !box.childElementCount;
+    }
+    if (boxes[0].childElementCount) document.querySelectorAll("[data-seller-missing]").forEach(e => { e.hidden = true; });
+  }).catch(() => {});
+})();
+</script>
+</body>
+</html>

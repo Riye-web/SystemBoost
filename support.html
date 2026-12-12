@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>고객지원 · FAQ · 서비스 상태 · SystemBoost</title>
+<meta name="description" content="공식 디스코드와 앱 고객센터, 자주 묻는 질문, 서비스 상태 안내.">
+<link rel="icon" type="image/png" href="favicon.png">
+<style>:root{--bg:#0b0b0c;--card:#141416;--line:#26262a;--txt:#ecebe8;--mut:#a3a29e;--or:#ff7a1a;--ul:#c79bff;--bz:#5ec8e0}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.65 system-ui,-apple-system,"Segoe UI","Malgun Gothic","Apple SD Gothic Neo","Hiragino Sans","Microsoft YaHei",sans-serif}
+a{color:inherit}
+.wrap{max-width:880px;margin:0 auto;padding:0 22px 40px}
+body.license .wrap{max-width:820px}
+header{padding:16px 0;display:flex;align-items:center;gap:14px;flex-wrap:wrap;border-bottom:1px solid var(--line);margin-bottom:8px}
+.brand{display:flex;align-items:center;gap:10px;text-decoration:none}
+.brand img{width:30px;height:30px}.brand b{font-size:18px}.brand b span{color:var(--or)}
+header nav{margin-left:auto;display:flex;gap:16px;font-size:14px;flex-wrap:wrap}
+header nav a{text-decoration:none;color:#b3b2ae;padding:4px 0}header nav a:hover,header nav a[aria-current]{color:var(--txt)}header nav a[aria-current]{border-bottom:2px solid var(--or)}
+@media(max-width:760px){header nav{order:3;width:100%;margin-left:0;flex-wrap:nowrap;overflow-x:auto;gap:14px;padding-bottom:6px;-webkit-overflow-scrolling:touch}header nav a{white-space:nowrap}header .btn.sm{margin-left:auto}}
+.hero{text-align:center;padding:48px 0 36px}
+.hero img{width:112px;height:112px;margin-bottom:18px}
+h1{font-size:clamp(28px,5vw,42px);line-height:1.25;margin:0 0 14px;letter-spacing:-.02em}
+h1 em{font-style:normal;color:var(--or)}
+.lead{color:var(--mut);max-width:600px;margin:0 auto 30px}
+.btn{display:inline-flex;align-items:center;gap:10px;background:var(--or);color:#111;font-weight:700;text-decoration:none;padding:15px 30px;border-radius:14px;font-size:17px}
+.btn:hover{filter:brightness(1.08)}
+/* non-Windows visitors: the main button becomes a plain notice */
+.btn.off{background:var(--card);color:var(--txt);border:1px solid var(--line);cursor:default}.btn.off:hover{filter:none}
+.ver{color:var(--mut);font-size:14px;margin-top:12px}
+.others{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin-top:22px}
+.others a{border:1px solid var(--line);background:var(--card);padding:9px 15px;border-radius:10px;text-decoration:none;font-size:14px}
+.others a:hover{border-color:var(--or)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin:24px 0 40px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px}
+.card h3{margin:0 0 6px;font-size:16px}.card p{margin:0;color:var(--mut);font-size:14px}
+h2{font-size:20px;margin:0 0 12px}
+.note{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-bottom:16px;font-size:15px}
+.note p{margin:6px 0;color:var(--mut)}.note b{color:var(--txt)}
+ol{margin:6px 0 0;padding-left:20px;color:var(--mut)}
+footer{color:var(--mut);font-size:13px;padding:30px 0 20px;border-top:1px solid var(--line);margin-top:30px}
+footer .tm{font-size:12px}
+footer .seller{margin-top:10px;font-size:12px}footer .seller b{color:var(--txt);font-weight:600}footer .seller .sr:not(:last-child)::after{content:" · "}
+table{width:100%;border-collapse:collapse;font-size:15px}th,td{padding:11px 8px;border-bottom:1px solid var(--line);text-align:center}th:first-child,td:first-child{text-align:left}
+th{color:var(--mut);font-weight:500;font-size:14px}td.p{color:var(--or)}td.n{color:#7d7c82}
+.discord{display:flex;align-items:center;gap:18px;flex-wrap:wrap;background:linear-gradient(135deg,#1b1530,#141416);border:1px solid #2e2650;border-radius:16px;padding:22px 24px;margin:34px 0 10px}
+.discord .t{flex:1;min-width:240px}.discord h2{margin:0 0 4px}.discord p{margin:0;color:var(--mut);font-size:15px}
+.btn.dcb{background:#5865F2;color:#fff}
+.news{background:linear-gradient(150deg,#1d140b,#141416 60%);border:1px solid #4a2c10;border-radius:16px;padding:22px 24px;margin:0 0 44px}
+.news .nh{display:flex;align-items:center;gap:10px;margin-bottom:12px}.news h2{margin:0}
+.news .nd{color:var(--mut);font-size:14px;margin:-6px 0 12px}
+.badge{background:var(--or);color:#111;font-weight:700;font-size:12px;border-radius:99px;padding:3px 10px}
+.ng{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+.ni{background:rgba(0,0,0,.25);border:1px solid var(--line);border-radius:12px;padding:16px}
+.ni h3{margin:0 0 6px;font-size:16px}.ni p{margin:0 0 6px;color:var(--mut);font-size:14px}.ni ul{margin:0;padding-left:18px;color:var(--mut);font-size:14px}.ni li{margin:3px 0}
+.ni a,.nf a,.fine a{color:var(--or)}
+.nf{color:var(--mut);font-size:13px;margin:14px 0 0}
+.agr{background:var(--card);border:1px solid #4a2c10;border-left:4px solid var(--or);border-radius:16px;padding:20px 24px}
+.agr .nh{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}.agr h2{margin:0}
+.agr p{margin:6px 0;color:var(--mut);font-size:15px}.agr p b{color:var(--txt)}
+.agr ul{margin:8px 0 10px;padding-left:20px;color:var(--mut);font-size:14px}.agr li{margin:6px 0}
+.agr a{color:var(--or)}
+
+.gw{max-width:760px;margin:10px auto 0;text-align:left;background:#141416;border:1px solid #2a2a2e;border-left:3px solid #FF7A1A;border-radius:12px;padding:16px 20px;font-size:14.5px;line-height:1.7}
+.gw b{color:#FF7A1A;display:block;margin-bottom:6px}
+.gw p{margin:6px 0;color:#e8e8ea}
+.gw a{color:#FF7A1A}
+.pl{color:var(--mut);margin:-4px 0 14px;font-size:15px}
+.tiers{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.tier{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px}
+.tier .tn{color:var(--mut);font-size:14px}.tier .tp{font-size:26px;font-weight:800;margin:2px 0}.tier .tp small{font-size:14px;color:var(--mut);font-weight:500}
+.tier .ts{color:var(--mut);font-size:13px}
+.tier.hot{border-color:#6a3a14}.tier.hot .tp{color:var(--or)}
+.tier.ultra{border-color:#4b2f6e;background:linear-gradient(160deg,#1c1626,#141416)}.tier.ultra .tp{color:var(--ul)}
+th.ph{color:var(--or)}th.uh{color:var(--ul)}td.u{color:var(--ul)}
+.w{display:inline-block;font-size:11px;color:var(--mut);border:1px solid var(--line);border-radius:6px;padding:0 6px;margin-left:4px;vertical-align:1px}
+.ocn{display:block;font-size:12px;margin-top:2px}
+.tbl{overflow-x:auto;padding:6px 16px 4px;margin-top:12px}.tbl table{min-width:560px}
+.fine{color:var(--mut);font-size:14px;margin:14px 0 42px;padding-left:18px}.fine li{margin:4px 0}.fine b{color:var(--txt)}
+/* license page */
+body.license h1{font-size:30px;margin:26px 0 4px}
+body.license .date{color:var(--mut);font-size:14px;margin-bottom:20px}
+body.license a{color:var(--or)}body.license header a{color:inherit}body.license header nav a{color:var(--mut)}
+body.license .toc{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 20px;font-size:15px}
+body.license .toc a{color:var(--txt);text-decoration:none}
+body.license h2{font-size:19px;margin:34px 0 8px;padding-top:8px;border-top:1px solid var(--line);scroll-margin-top:12px}
+body.license p{margin:6px 0;color:#cfcdc9}
+p .no{color:var(--or);font-weight:700}
+p.imp{border-left:3px solid var(--or);background:#1a1410;padding:6px 12px;border-radius:6px;color:var(--txt)!important}
+p.chg{border-left:3px solid var(--ul);background:#17121f;padding:6px 12px;border-radius:6px;color:var(--txt)!important}
+p.cont{padding-left:18px}
+.rev{display:inline-block;font-size:11px;background:var(--ul);color:#111;border-radius:99px;padding:1px 8px;margin-left:4px;font-weight:700}
+.revbox{background:#17121f;border:1px solid #4b2f6e;border-radius:14px;padding:14px 18px;margin:0 0 18px;font-size:15px;color:#d8d4e0}
+body.license p.note{color:var(--mut);font-size:14px;background:none;border:0;padding:0}
+.sum{background:var(--card);border-left:3px solid var(--or);border-radius:8px;padding:10px 16px;margin:10px 0;font-size:15px}
+body.license .tbl{padding:0}body.license table{font-size:14px}body.license th,body.license td{text-align:left;vertical-align:top;padding:9px 8px}
+th.bh{color:var(--bz)}td.b{color:var(--bz)}
+.tier.biz{border-color:#1f4f5e;background:linear-gradient(160deg,#122026,#141416)}.tier.biz .tp{color:var(--bz)}
+.tier .tn .w{margin-left:4px}
+h3.bt{margin:22px 0 8px;font-size:17px}
+table.bund td:first-child{font-weight:600}
+/* shared layout (all pages) */
+.wrap{max-width:960px}
+.skip{position:absolute;left:-9999px;top:8px;background:var(--or);color:#111;padding:8px 14px;border-radius:8px;z-index:99;font-weight:700}
+.skip:focus{left:12px}
+a:focus-visible,button:focus-visible,summary:focus-visible{outline:2px solid var(--or);outline-offset:2px;border-radius:4px}
+.btn.sm{padding:8px 16px;font-size:14px;border-radius:10px}
+main a{color:var(--or)}main .btn,main a.card{color:inherit}main .btn.main,main .btn.sm{color:#111}main .btn.dcb{color:#fff}
+.pagehead{padding:34px 0 10px}.pagehead h1{font-size:clamp(26px,4.4vw,36px)}.pagehead p{color:var(--mut);margin:0;max-width:680px}
+.sec{margin:34px 0;scroll-margin-top:12px}.sec h2{font-size:22px;margin:0 0 12px}.sec h3{font-size:17px;margin:20px 0 8px}
+.sec ul,.sec ol{color:#d3d1cc;padding-left:20px}.sec li{margin:6px 0}
+.lead2{color:#c9c7c2;margin:0 0 14px}
+.more{margin:14px 0 0}.fine{color:var(--mut);font-size:14px}
+.grid a.card{text-decoration:none;display:block}.grid a.card:hover{border-color:var(--or)}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
+.two .card ul{font-size:15px;color:#d3d1cc;margin:6px 0 0;padding-left:18px}
+.state{background:#1a1410;border:1px solid #4a2c10;border-left:4px solid var(--or);border-radius:12px;padding:16px 20px;margin:0 0 16px}
+.state b{font-size:17px}.state p{margin:8px 0 0;color:#d3d1cc}
+.tag{display:inline-block;font-size:13px;color:var(--or);border:1px solid #4a2c10;border-radius:99px;padding:2px 10px;margin:-4px 0 4px}
+.feat{border-top:1px solid var(--line);padding-top:24px}
+.toc2{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 6px}.toc2 a{font-size:14px;text-decoration:none;border:1px solid var(--line);background:var(--card);border-radius:99px;padding:5px 12px;color:var(--txt)}.toc2 a:hover{border-color:var(--or)}
+.tbl{overflow-x:auto}main .tbl table{min-width:520px}main .tbl td,main .tbl th{text-align:left;vertical-align:top}
+.card.tbl td:not(:first-child),.card.tbl th:not(:first-child){text-align:center}
+.flow{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;counter-reset:f}
+.flow li{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;counter-increment:f;margin:0}
+.flow li b{display:block;color:var(--or);margin-bottom:4px}.flow li b::before{content:counter(f) ". "}.flow li span{color:#d3d1cc;font-size:15px}
+.steps li{margin:8px 0}
+.dlbox{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;align-items:start}.dlbox .others{justify-content:flex-start}
+.notes h2.rel{font-size:21px;margin:34px 0 8px;padding-top:14px;border-top:1px solid var(--line);scroll-margin-top:12px}.notes h3{font-size:16px;margin:16px 0 6px}
+.notes p,.notes li{color:#d3d1cc;font-size:15px}.notes ul{padding-left:20px}code{background:#1c1c20;border-radius:5px;padding:1px 5px;font-size:.92em}
+.faq details{background:var(--card);border:1px solid var(--line);border-radius:12px;margin:8px 0;padding:0 16px}
+.faq summary{cursor:pointer;padding:14px 0;font-weight:600}.faq details p{margin:0 0 14px;color:#d3d1cc}
+details.orig{margin-top:14px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:6px 16px}details.orig summary{cursor:pointer;padding:8px 0}details.orig p{color:#d3d1cc;font-size:14px}
+footer .fcols{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:16px;margin-bottom:14px}
+footer .fcols b{color:var(--txt);font-size:14px}footer .fcols ul{list-style:none;padding:0;margin:6px 0 0}footer .fcols li{margin:4px 0}footer a{color:#c9c7c2}
+@media(max-width:520px){.wrap{padding:0 16px 32px}.hero{padding:30px 0 24px}.hero img{width:84px;height:84px}.btn{padding:13px 22px;font-size:16px}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
+/* nothing may widen the page on a phone: wide tables scroll inside their box, long words wrap */
+header nav{min-width:0}main{display:block;min-width:0}.tbl{max-width:100%}body{overflow-wrap:anywhere}html,body{overflow-x:hidden}
+.buyrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px}.buy{background:var(--or);color:#111;border:0;border-radius:10px;padding:8px 14px;font:inherit;font-size:14px;font-weight:700;cursor:pointer}.buy:disabled{background:var(--line);color:var(--mut);cursor:not-allowed}
+.state[data-state=unknown]{border-left-color:var(--mut)}
+[data-seller] .sr b{font-weight:600}.card [data-seller] .sr{display:block;margin:4px 0}.swipe{display:none;color:var(--mut);font-size:14px;margin:10px 0 0}@media(max-width:640px){.swipe{display:block}}
+</style>
+</head>
+<body class="support">
+<div class="wrap" id="root"><a class="skip" href="#main">본문으로 건너뛰기</a><header><a class="brand" href="./"><img src="icon.png" alt="" width="30" height="30"><b>System<span>Boost</span></b></a><nav aria-label="사이트 메뉴"><a href="features.html">기능</a><a href="performance.html">성능</a><a href="tech.html">기술 · 사양</a><a href="safety.html#compat">게임 호환성</a><a href="safety.html">안전성</a><a href="pricing.html">요금제</a><a href="changelog.html">업데이트</a><a href="support.html" aria-current="page">고객지원</a></nav><a class="btn sm" href="./#download">다운로드</a></header>
+<main id="main"><div class="pagehead"><h1>고객지원</h1><p>문의, 버그 신고, 기능 건의는 공식 디스코드와 앱의 고객센터에서 받아요.</p></div>
+<section class="sec" id="contact"><h2>문의하는 곳</h2>
+<div class="two">
+<div class="card"><h3>공식 디스코드</h3><p>공지, 업데이트 소식, 도움말, 버그 신고, 기능 건의를 받아요. 라이선스 · 결제 · 환불 · 개인정보 문의는 #help에 남겨 주세요.</p><p><a class="btn dcb" href="https://discord.gg/zUyeV2SJwm">디스코드 참여하기</a></p></div>
+<div class="card"><h3>앱의 고객센터</h3><p>앱 왼쪽의 ‘고객센터’에서 문의를 남기면 답이 앱에 와요. ‘앱 정보 함께 보내기’를 고르면 앱 버전, Windows 버전, 그래픽카드 이름을 함께 보내요(선택).</p></div>
+</div>
+<ul><li>운영진은 디스코드 DM으로 먼저 연락하지 않아요. DM으로 키나 결제를 요구하면 응하지 마세요.</li><li>키 전체를 공개 채널에 올리지 마세요.</li><li>판매자 정보는 <a href="#seller-info">이 페이지 아래</a>에 있어요.</li></ul>
+</section>
+<section class="sec" id="faq"><h2>자주 묻는 질문</h2><div class="faq"><details><summary>무료로 쓸 수 있나요?</summary><p>네. 키 없이 프레임 생성 2배, 업스케일, 게임 부스트, 모니터링, 측정 도구를 계속 쓸 수 있어요. 유료 플랜은 배수와 추가 기능을 열어요.</p></details><details><summary>게임 FPS가 올라가나요?</summary><p>프레임 생성은 화면에 보여 주는 프레임을 늘리는 기능이고, 게임 자체의 FPS를 올리지는 않아요. 실제 게임에서 원래 화면보다 나은지는 아직 공개한 측정이 없어요. 무료로 내 PC에서 먼저 재 보세요.</p></details><details><summary>계정이 정지될 수 있나요?</summary><p>그럴 수 있어요. 게임사나 안티치트가 외부 프로그램을 어떻게 판단할지는 보장할 수 없어요. 안티치트가 있는 게임과 경쟁 게임에서는 쓰지 않는 것을 권하고, 앱은 목록에 있는 안티치트 게임에서 프레임 생성과 업스케일을 막아요.</p></details><details><summary>왜 이 게임에서 프레임 생성이 안 켜지나요?</summary><p>보호 모드가 안티치트를 찾았거나, 호환성 목록이 막아 둔 게임이거나, 어떤 게임인지 확인하지 못한 경우예요. 이유는 앱의 프레임 생성 화면에 나와요. 이 막음은 설정으로 풀 수 없어요. <a href="safety.html#compat">자세히</a></p></details><details><summary>어떤 그래픽카드에서 되나요?</summary><p>DirectX 11을 지원하는 NVIDIA · AMD · Intel 그래픽용으로 만들었고, 실기기 시험은 아직 NVIDIA뿐이에요. 오버클럭 · 전력 제한과 드라이버 게임 프로필은 NVIDIA만 돼요. <a href="tech.html#hardware">자세히</a></p></details><details><summary>바꾼 설정을 원래대로 돌릴 수 있나요?</summary><p>네. 바꾸기 전 값을 저장해 두고, ‘백업 · 되돌리기’ → ‘전체 되돌리기’로 한 번에 돌려요. 앱을 지우기 전에도 눌러 주세요.</p></details><details><summary>‘Windows의 PC 보호’ 창이 떠요.</summary><p>아직 코드 서명 전이라 처음 한 번 떠요. 이 사이트나 GitHub Releases에서 받은 파일이면 ‘추가 정보 → 실행’을 누르세요.</p></details><details><summary>결제는 어떻게 하나요?</summary><p>앱의 ★ 플랜 화면에서만 해요. 지금 살 수 있는 플랜과 결제 방법은 요금제 페이지 맨 위와 앱의 ★ 플랜 화면에 나와요. 열려 있지 않은 결제는 버튼이 꺼져 있어요. <a href="pricing.html#sale">자세히</a></p></details><details><summary>환불받을 수 있나요?</summary><p>네. 키를 받은 날부터 7일 안에 청약을 철회하면, 키를 이미 썼더라도 낸 돈을 모두 돌려드려요. 판매자가 구매할 때 쓸 수 있던 기능이나 게임을 나중에 막거나 없애면, 바뀐 날부터 30일 안에 요청해 지금 이용 기간에 낸 돈을 모두 돌려받을 수 있어요. 자세한 내용은 환불 정책에 있어요. <a href="pricing.html#refund">자세히</a></p></details><details><summary>인터넷 없이 쓸 수 있나요?</summary><p>무료 플랜 기능은 인터넷 없이 써요. 키 확인, 결제, 고객센터, 업데이트 확인에는 인터넷이 필요해요.</p></details><details><summary>macOS에서 쓸 수 있나요?</summary><p>아니요. 지금은 Windows용만 출시하고 판매해요.</p></details><details><summary>어떤 정보를 보내나요?</summary><p>무료로 쓰고 사용 통계(처음에는 꺼져 있음)를 켜지 않아도, 앱은 켤 때와 하루에 한 번쯤 판매자 서버에서 게임 호환성 목록과 기능 스위치를 받아요. ★ 플랜 화면을 열면 판매 상태와 판매자 정보도 물어봐요. 이때 IP 주소와 앱 버전이 서버(Cloudflare)에 보여요. 업데이트는 GitHub에서 확인해요. 키, 결제, 계정, 고객센터를 쓸 때 보내는 정보는 개인정보 처리 안내에 모두 적었어요. <a href="license.html#privacy">자세히</a></p></details></div></section>
+<section class="sec" id="seller-info"><h2>판매자 정보</h2><div class="card"><div data-seller hidden></div><p data-seller-missing>판매자 정보를 아직 불러오지 못했어요. 그동안에는 유료 플랜을 살 수 없어요. 앱의 ‘고객센터’와 <a href="https://systemboost-license.euning97.workers.dev/help">판매자 서버의 도움말 페이지</a>에도 같은 정보가 있어요.</p></div></section>
+<section class="sec" id="status"><h2>서비스 상태</h2>
+<p class="lead2">SystemBoost는 실시간 상태 페이지를 따로 운영하지 않아요. 아래 서비스에 문제가 생기면 <a href="https://discord.gg/zUyeV2SJwm">공식 디스코드</a>의 공지 채널에 알려요. 프레임 생성, 게임 부스트, 모니터링은 PC 안에서 동작해서 서버 상태와 관계없이 써요.</p>
+<div class="tbl"><table><tr><th>서비스</th><th>운영</th><th>문제가 생기면</th></tr><tr><td>다운로드 · 업데이트 파일</td><td>GitHub Releases</td><td>받을 수 없으면 잠시 뒤 다시 받아 주세요. 앱은 계속 쓸 수 있어요.</td></tr><tr><td>업데이트 확인</td><td>GitHub</td><td>확인에 실패해도 지금 버전은 그대로 써요.</td></tr><tr><td>키 확인 · 결제 · 계정 · 고객센터</td><td>판매자 서버(Cloudflare)</td><td>서버에 닿지 않으면 키 확인을 나중에 다시 해요. 고객센터 글은 공식 디스코드로 보내 주세요.</td></tr><tr><td>이 사이트</td><td>GitHub Pages</td><td>열리지 않으면 GitHub Releases에서 직접 받을 수 있어요.</td></tr></table></div>
+</section>
+</main><footer><div class="fcols"><div><b>제품</b><ul><li><a href="features.html">기능별 설명</a></li><li><a href="performance.html">성능</a></li><li><a href="tech.html">기술 소개 · 지원 하드웨어</a></li><li><a href="./#download">다운로드</a></li></ul></div><div><b>안내</b><ul><li><a href="safety.html">안전성 안내</a></li><li><a href="safety.html#compat">게임 호환성</a></li><li><a href="pricing.html">요금제</a></li><li><a href="changelog.html">업데이트 내역</a></li></ul></div><div><b>정책</b><ul><li><a href="license.html">이용약관(사용권 계약)</a></li><li><a href="license.html#privacy">개인정보 처리 안내</a></li><li><a href="pricing.html#refund">환불 정책</a></li><li><a href="license.html#oss">오픈소스 라이선스</a></li></ul></div><div><b>지원</b><ul><li><a href="support.html">고객지원</a></li><li><a href="support.html#faq">자주 묻는 질문</a></li><li><a href="support.html#status">서비스 상태</a></li><li><a href="https://discord.gg/zUyeV2SJwm">공식 디스코드</a></li></ul></div></div><p>SystemBoost · 판매자 Riye · 대한민국에서만 판매해요. 가격은 원화(KRW) 기준이에요.</p><p>공식 다운로드는 이 사이트와 <a href="https://github.com/Riye-web/SystemBoost/releases">GitHub Releases</a>뿐이에요. 다른 곳에 올라온 파일은 받지 마세요. 운영진은 디스코드 DM으로 먼저 연락하지 않고, 앱의 ★ 플랜 화면이 열어 주는 결제 페이지 말고 다른 곳에서 결제를 요구하지 않아요.</p><p class="tm">NVIDIA는 NVIDIA Corporation의, AMD, Radeon은 Advanced Micro Devices, Inc.의, Intel은 Intel Corporation의, Windows는 Microsoft Corporation의 상표예요. SystemBoost는 이 회사들과 제휴하거나 승인받지 않았어요. 그 밖에 나오는 회사명과 제품명, 게임과 안티치트 이름(Discord, GitHub, 게임 호환성 목록의 게임 등)도 각 소유자의 상표이고, 호환 대상이나 쓰는 서비스를 가리키려고만 써요.</p><div class="seller" data-seller hidden></div></footer></div>
+
+<script>
+(function () {
+  const boxes = document.querySelectorAll("[data-seller]"); if (!boxes.length) return;
+  const F = [["name", "상호"], ["rep", "대표자"], ["address", "주소"], ["phone", "전화번호"], ["email", "전자우편주소"],
+             ["bizNo", "사업자등록번호"], ["mailOrderNo", "통신판매업 신고번호"], ["hours", "운영 시간"]];
+  fetch("https://systemboost-license.euning97.workers.dev/seller", { cache: "no-store" }).then(r => r.ok ? r.json() : null).then(j => {
+    if (!j || typeof j !== "object") return;
+    for (const box of boxes) {
+      for (const [k, label] of F) {
+        const v = typeof j[k] === "string" || typeof j[k] === "number" ? String(j[k]).trim() : "";
+        if (!v) continue;
+        const row = document.createElement("span"), b = document.createElement("b");
+        row.className = "sr"; b.textContent = label; row.append(b, " " + v); box.appendChild(row);
+      }
+      box.hidden = !box.childElementCount;
+    }
+    if (boxes[0].childElementCount) document.querySelectorAll("[data-seller-missing]").forEach(e => { e.hidden = true; });
+  }).catch(() => {});
+})();
+</script>
+</body>
+</html>
