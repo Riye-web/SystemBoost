@@ -1,4 +1,4 @@
-// Tests for the account logic of the app (accounts v2): input rules, recovery code normalising, the server's error
+﻿// Tests for the account logic of the app (accounts v2): input rules, recovery code normalising, the server's error
 // words, reply parsing, the QR encoder and the seller's details (SellerInfo.cs). Run: dotnet run --project app/SystemBoost.Account.Tests -c Release
 // Prints each failure, then "N passed, M failed"; the exit code is 1 when anything failed.
 using System;
@@ -501,12 +501,20 @@ internal static class Program
     // ------------------------------------------------------------ ShortcutTarget
     private static void Shortcut()
     {
+        // Desktop shortcuts exist on Windows only, and these are Windows paths ("\" and drive letters mean nothing on Linux).
+        // The Windows runs (prerelease_check.ps1) check them; the Linux CI job only checks the source order below.
+        if (!OperatingSystem.IsWindows()) { ShortcutSourceOrder(); return; }
         const string portable = @"D:\SB\current\SystemBoost.exe", installed = @"C:\Users\u\AppData\Local\SystemBoost\current\SystemBoost.exe";
         Check(ShortcutTarget.IsThisCopy(portable, portable) && ShortcutTarget.IsThisCopy(@"d:\sb\CURRENT\..\current\systemboost.exe", portable), "this copy");
         Check(ShortcutTarget.IsThisCopy(@"D:\SB\SystemBoost.exe", portable), "the starter next to current is this copy too");
         Check(!ShortcutTarget.IsThisCopy(installed, portable) && !ShortcutTarget.IsThisCopy(portable, installed), "another copy is not");
         Check(!ShortcutTarget.IsThisCopy(@"D:\SystemBoost.exe", @"D:\SB\SystemBoost.exe"), "a folder above is not, outside current");
         Check(!ShortcutTarget.IsThisCopy("", portable) && !ShortcutTarget.IsThisCopy(null, portable) && !ShortcutTarget.IsThisCopy(portable, null), "unknown is not ours");
+        ShortcutSourceOrder();
+    }
+
+    private static void ShortcutSourceOrder()
+    {
         var src = System.IO.File.ReadAllText(System.IO.Path.Combine(FindApp()!, "Services", "DesktopShortcut.cs"));
         int remove = src.IndexOf("string? Remove()"), check = src.IndexOf("if (!Ours)", remove), delete = src.IndexOf("File.Delete(LinkPath)");
         Check(remove > 0 && check > remove && delete > check, "whose it is is asked before it is deleted");
