@@ -27,6 +27,7 @@ struct Settings {
     bool captureCursor = false;        // WGC: include cursor in the captured image
     bool clipCursor = true;            // with upscale: keep the real cursor inside the game
     int statsMs = 500;                 // stats line interval (stdout JSON)
+    bool frameTimes = false;           // --frame-times: every frame gap in the stats lines (FrameTimes.h)
     bool listGpus = false;
     bool listWindows = false;
     bool alwaysActive = false;         // tests only: keep generating when the window is not in front
@@ -86,6 +87,7 @@ inline std::string parseArgs(const std::vector<std::string>& a, Settings& s) {
         if (k == "--upscale") { s.upscale = true; continue; }
         if (k == "--always-active") { s.alwaysActive = true; continue; }
         if (k == "--show-in-capture") { s.showInCapture = true; continue; }
+        if (k == "--frame-times") { s.frameTimes = true; continue; }
         if (!(v = need(i))) return "missing value for " + k;
         if (k == "--hwnd") s.hwnd = std::strtoull(v->c_str(), nullptr, 0);
         else if (k == "--mode") {

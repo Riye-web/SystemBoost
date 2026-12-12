@@ -1,8 +1,9 @@
 // What a buyer sees before paying and can keep afterwards: the seller's details, the licence agreement, the
-// withdrawal terms as 사용권 계약 제9조 states them, and the minors notice (제3조 제11항). Same on Windows and macOS.
+// withdrawal and refund terms, and the minors notice. The words are in Services/PurchaseTerms.cs. Same on Windows and macOS.
 // The seller's details are the dashboard's 고객센터 settings (config:support, GET /support/info), the same as
 // 고객센터 → 판매자 정보 and /help. Only fields with a value are shown: an empty field gets no line, so nothing hints
 // at a registration number that does not exist.
+//   BlockedGames()  ★ 플랜 and the plan window, above the prices: the paid features stay off in games with an anti-cheat
 //   BeforePaying()  ★ 플랜, in the buy card above the pay button
 //   Receipt(...)    KeyDialog, once a key arrived: a purchase confirmation to copy or save
 //   Seller(...)     the seller's details as rows (고객센터 → 판매자 정보 uses it too)
@@ -21,17 +22,29 @@ namespace SystemBoost.App.Pages;
 
 internal static class PurchaseInfo
 {
-    /// 사용권 계약 제9조 제1항. The dashboard may announce a longer period, never a shorter one.
-    public const int LegalDays = 7;
-    public static int WithdrawDays(SupportInfo info) => Math.Max(LegalDays, info.RefundDays);
+    public static int WithdrawDays(SupportInfo info) => Math.Max(PurchaseTerms.LegalDays, info.RefundDays);
 
     private const string NotEntered = "판매자가 아직 입력하지 않았어요";
     private const string NotLoaded = "판매자 정보를 불러오지 못했어요. 인터넷에 연결되면 다시 보여요.";
-    public const string MinorsNotice = "미성년자가 법정대리인의 동의 없이 결제하면 미성년자 본인이나 법정대리인이 그 계약을 취소할 수 있어요(사용권 계약 제3조 제11항).";
-    private const string Limited = "결제가 확인되면 앱이 키를 이 PC에 바로 등록해요. 등록한 키로 유료 기능을 쓰기 시작하면 청약철회가 제한될 수 있어요(사용권 계약 제9조 제2항).";
-    private const string NotAsShown = "표시·광고와 다르거나 계약과 다르게 제공되면 받은 날부터 3개월, 그 사실을 안 날부터 30일 안에 철회할 수 있어요(제9조 제3항).";
-    public const string KoreaOnly = "SystemBoost는 대한민국에서만 판매해요.";
-    private const string HowToAsk ="환불은 앱의 고객센터 → '환불 요청'이나 판매자 서버의 도움말 페이지(/help)에서 요청해요.";
+
+    // ------------------------------------------------------------ the games it does not work in
+    /// Counted from the compatibility list in use (CompatOverview.BuyingNote), with the list one click away.
+    public static Control BlockedGames()
+    {
+        var p = new StackPanel { Spacing = 8 };
+        var note = Ui.Text(BlockedGamesText(), "label", wrap: true);
+        p.Children.Add(note);
+        var list = Ui.Button("막힌 게임 목록 보기", "ghost");
+        list.HorizontalAlignment = HorizontalAlignment.Left;
+        list.Click += async (_, _) => { if (TopLevel.GetTopLevel(list) is Window owner) await new GameCompatListDialog().ShowDialog(owner); };
+        p.Children.Add(list);
+        p.AttachedToVisualTree += (_, _) => note.Text = BlockedGamesText();   // a newer list may have arrived
+        var card = Ui.Card(p, "note");
+        card.BorderBrush = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.Parse("#FF7A1A"));
+        card.BorderThickness = new Thickness(1);
+        return card;
+    }
+    private static string BlockedGamesText() => Services.GameCompat.CompatOverview.Of(Services.GameCompat.GameCompatGuard.Db).BuyingNote();
 
     // ------------------------------------------------------------ the seller
     /// Only the fields the seller filled in, labelled as on 고객센터 and /help.
@@ -68,23 +81,26 @@ internal static class PurchaseInfo
         p.Children.Add(Ui.Text("판매자", "muted"));
         var seller = new ContentControl { Content = Ui.Text("불러오는 중…", "muted") };
         p.Children.Add(seller);
-        var days = Ui.Text(DaysLine(LegalDays), "label", wrap: true);
-        p.Children.Add(days);
-        foreach (var line in new[] { Limited, NotAsShown, HowToAsk, MinorsNotice }) p.Children.Add(Ui.Text(line, "muted", wrap: true));
-        p.Children.Add(Ui.Text(KoreaOnly, "muted", wrap: true));   // a notice, not contract text
+        p.Children.Add(Ui.Text(BlockedGamesText(), "label", wrap: true));
+        var terms = new StackPanel { Spacing = 6 };
+        void Terms(int days)
+        {
+            terms.Children.Clear();
+            foreach (var (line, i) in PurchaseTerms.BeforePaying(days).Select((l, i) => (l, i))) terms.Children.Add(Ui.Text(line, i < 3 ? "label" : "muted", wrap: true));
+        }
+        Terms(PurchaseTerms.LegalDays);
+        p.Children.Add(terms);
         p.Children.Add(Links());
         p.AttachedToVisualTree += async (_, _) =>
         {
             var info = await Support.InfoAsync();
             seller.Content = Seller(info.Seller, info.Reachable);
-            days.Text = DaysLine(WithdrawDays(info));
+            Terms(WithdrawDays(info));
         };
         var card = Ui.Card(p, "note");
         card.Margin = new Thickness(0, 4, 0, 0);
         return card;
     }
-
-    private static string DaysLine(int days) => $"청약철회: 키를 받은 날부터 {days}일 안에 할 수 있어요(사용권 계약 제9조).";
 
     /// "사용권 계약 보기" and "개인정보 처리방침 보기".
     private static Control Links()
@@ -106,8 +122,8 @@ internal static class PurchaseInfo
     }
 
     // ------------------------------------------------------------ after the key arrived (KeyDialog)
-    /// A purchase confirmation the buyer can copy or save: plan, dates, how it is paid, the agreement's version,
-    /// the withdrawal terms and the seller. keys = how many keys the order gave (a bundle has one per PC).
+    /// A purchase confirmation the buyer can copy or save: plan, order code, price, dates, how it is paid, the
+    /// agreement's version, the withdrawal and refund terms and the seller. keys = how many keys the order gave (a bundle has one per PC).
     public static Control Receipt(string key, int keys)
     {
         var typed = License.Inspect(key, out _);
@@ -115,7 +131,7 @@ internal static class PurchaseInfo
         p.Children.Add(Ui.Text("구매 확인서 (보관용)", "h2"));
         p.Children.Add(Ui.Text("계약 내용이에요. 복사하거나 파일로 저장해 두세요.", "muted", wrap: true));
         var body = new StackPanel { Spacing = 4 };
-        foreach (var line in Lines(typed, keys, Support.Fallback)) body.Children.Add(Ui.Text(line, "label", wrap: true));
+        foreach (var line in Lines(key, typed, keys, Support.Fallback)) body.Children.Add(Ui.Text(line, "label", wrap: true));
         p.Children.Add(body);
         var seller = new ContentControl();
         p.Children.Add(Ui.Text("판매자", "muted"));
@@ -126,7 +142,7 @@ internal static class PurchaseInfo
         {
             info = await Support.InfoAsync();
             body.Children.Clear();
-            foreach (var line in Lines(typed, keys, info)) body.Children.Add(Ui.Text(line, "label", wrap: true));
+            foreach (var line in Lines(key, typed, keys, info)) body.Children.Add(Ui.Text(line, "label", wrap: true));
             seller.Content = Seller(info.Seller, info.Reachable);
         };
         seller.Content = Ui.Text("불러오는 중…", "muted");
@@ -135,7 +151,7 @@ internal static class PurchaseInfo
         var copy = Ui.Button("확인서 복사", "ghost");
         copy.Click += async (_, _) =>
         {
-            if (TopLevel.GetTopLevel(copy)?.Clipboard is { } board) await board.SetTextAsync(Text(typed, keys, info));
+            if (TopLevel.GetTopLevel(copy)?.Clipboard is { } board) await board.SetTextAsync(Text(key, typed, keys, info));
             copy.Content = "복사했어요";
         };
         bar.Children.Add(copy);
@@ -151,7 +167,7 @@ internal static class PurchaseInfo
             if (file == null) return;
             await using var s = await file.OpenWriteAsync();
             await using var w = new System.IO.StreamWriter(s, new System.Text.UTF8Encoding(false));
-            await w.WriteAsync(Text(typed, keys, info));
+            await w.WriteAsync(Text(key, typed, keys, info));
             save.Content = "저장했어요";
         };
         bar.Children.Add(save);
@@ -169,37 +185,18 @@ internal static class PurchaseInfo
     private static string PlanName(string plan) => plan switch { "biz" => "산업", "ultra" => "울트라", _ => "프로" };
 
     /// The confirmation's lines in Korean (controls translate themselves; Text() translates for the clipboard).
-    private static List<string> Lines(TypedKey? typed, int keys, SupportInfo info)
+    private static IReadOnlyList<string> Lines(string key, TypedKey? typed, int keys, SupportInfo info)
     {
-        var lines = new List<string>();
         var k = typed?.Info;
-        if (k != null)
-        {
-            lines.Add(keys > 1 ? $"플랜: {PlanName(k.Plan)} · 키 {keys}개 (PC 한 대에 키 하나)" : $"플랜: {PlanName(k.Plan)}");
-            if (k.Issued is DateTime issued)
-            {
-                lines.Add($"키를 받은 날: {issued.ToLocalTime():yyyy-MM-dd}");
-                lines.Add($"청약철회: {issued.ToLocalTime().AddDays(WithdrawDays(info)):yyyy-MM-dd}까지 (키를 받은 날부터 {WithdrawDays(info)}일)");
-            }
-            else lines.Add($"청약철회: 키를 받은 날부터 {WithdrawDays(info)}일 안에");
-            lines.Add(k.Expires is DateTime end ? $"사용 기간: {end.ToLocalTime():yyyy-MM-dd}까지" : "사용 기간: 기간 제한 없음");
-            lines.Add(k.Sub != null ? "결제 방식: 카드 구독 · 해지할 때까지 같은 기간마다 자동으로 결제돼요" : "결제 방식: 직접 결제 · 자동으로 결제되지 않아요");
-            if (keys == 1) lines.Add($"키 식별 번호: {typed!.Id}");
-        }
-        else lines.Add($"청약철회: 키를 받은 날부터 {WithdrawDays(info)}일 안에");
-        lines.Add(Limited);
-        lines.Add(NotAsShown);
-        lines.Add(HowToAsk);
-        lines.Add(MinorsNotice);
-        lines.Add($"사용권 계약: {Eula.Version} 판 (앱의 '설정' → '사용권 계약 보기')");
-        lines.Add($"고객센터: {License.ServerUrl}/help");
-        return lines;
+        var facts = new PurchaseFacts(k == null ? "" : PlanName(k.Plan), keys, License.OrderOf(key) ?? "", License.PriceOf(key) ?? "",
+                                      k?.Issued, k?.Expires, k?.Sub != null, typed?.Id ?? "", KeyRead: k != null);
+        return PurchaseTerms.Confirmation(facts, WithdrawDays(info), info.Seller.Address.Trim().Length > 0, Eula.Version, License.ServerUrl + "/help");
     }
 
-    private static string Text(TypedKey? typed, int keys, SupportInfo info)
+    private static string Text(string key, TypedKey? typed, int keys, SupportInfo info)
     {
         var all = new List<string> { Lang.T("SystemBoost 구매 확인서"), "" };
-        all.AddRange(Lines(typed, keys, info).Select(Lang.T));
+        all.AddRange(Lines(key, typed, keys, info).Select(Lang.T));
         all.Add("");
         all.Add(Lang.T("판매자"));
         var rows = SellerRows(info.Seller);

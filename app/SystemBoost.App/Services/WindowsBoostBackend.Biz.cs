@@ -299,19 +299,26 @@ public static class StartupApps
         return items.OrderBy(i => i.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
     }
 
-    /// A game security program (by its entry name or program file): its autostart is not turned off here.
+    /// A game security program (by its entry name or program file, or by what the file says it is when the list does not
+    /// name it): its autostart is not turned off here.
     public static bool Guarded(Item i) =>
         new[] { i.Name, Path.GetFileNameWithoutExtension(i.Name), ProgramOf(i.Command) }
-            .Any(n => !string.IsNullOrEmpty(n) && ResourceManagers.AntiCheat.Contains(n));
+            .Any(n => !string.IsNullOrEmpty(n) && ResourceManagers.AntiCheat.Contains(n)) ||
+        GameCompat.UnknownAntiCheat.IsProgram(i.Name, Environment.ExpandEnvironmentVariables(PathOf(i.Command)));
 
     /// The program a Run command starts, without folder and extension: "C:\x\y.exe" -a, C:\x\y.exe -a, or a file in the folder.
     public static string? ProgramOf(string command)
+    {
+        try { return Path.GetFileNameWithoutExtension(PathOf(command)); } catch (ArgumentException) { return null; }
+    }
+
+    private static string PathOf(string command)
     {
         var c = command.Trim();
         string path;
         if (c.StartsWith('"')) { int end = c.IndexOf('"', 1); path = end > 0 ? c[1..end] : c[1..]; }
         else { int exe = c.IndexOf(".exe", StringComparison.OrdinalIgnoreCase); path = exe > 0 ? c[..(exe + 4)] : c.Split(' ')[0]; }
-        try { return Path.GetFileNameWithoutExtension(path); } catch (ArgumentException) { return null; }
+        return path;
     }
 
     /// No switch, or an even first byte, is on: Task Manager writes 02 for on and 03 for off.

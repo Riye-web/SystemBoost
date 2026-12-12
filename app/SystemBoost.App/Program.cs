@@ -18,6 +18,13 @@ internal static class Program
                 Services.WindowsBoostBackend.RestoreUserSettings();
             });
         velopack.Run();
+        // A version that keeps failing to start after an update: offer the previous one (Services/Update/StartGuard.cs).
+        // Before the window is built, so a failure there is still caught. App.axaml.cs calls Reached.
+        if (OperatingSystem.IsWindows())
+        {
+            Services.Update.StartGuard.AtStart();
+            Services.Update.StartGuard.SimulateCrashIfAsked();
+        }
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
 

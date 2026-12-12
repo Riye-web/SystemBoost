@@ -9,6 +9,13 @@
 //           "alive" comes about every second from the main loop, also while the game is behind
 //           another window and no stats come: a silence means the loop is stuck (the app ends it).
 //   stdin : "mode auto|x2|x3|x4|x6|x8|off", "sharp 0..1", "enable", "disable", "quit"
+// "stats" says in "state" what is on screen: off (the game as it is), alone (reading the game's own rate),
+// resting (the game is near the limit), trial (generated frames counted, not shown), shown, upscale,
+// hidden (no new frames of the game came: the output window is gone until they do, CaptureWatch.h).
+// "warning" with msg "capture_lost": the capture cannot deliver any more. "error" with "device_lost": the
+// graphics device is gone (driver restart) and the engine ends. The app matches both words.
+// With --frame-times it also lists every frame gap since the last line (FrameTimes.h); --mode off with it
+// is the app's baseline measurement: capture only, nothing generated, nothing shown.
 // --bench / --bench-load run the benchmark instead (Bench.h): no window, no capture, stdin not read.
 // The process ends when stdin closes or the app's process (--parent-pid) ends. If its main loop
 // cannot get there, a watchdog thread puts the cursor back and ends it (exit code 6, or 7 when the
@@ -18,6 +25,7 @@
 #include "Cursor.h"
 #include "FrameGenGpu.h"
 #include "FrameMeter.h"
+#include "FrameTimes.h"
 #include "Gpu.h"
 #include "GpuFit.h"
 #include "Overlay.h"
@@ -39,6 +47,12 @@ using namespace sbfg;
 #endif
 
 namespace {
+
+// The graphics device is gone: a driver restart, an update, the card unplugged. Nothing on it can be used again.
+bool DeviceGone(HRESULT hr) {
+    return hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET || hr == DXGI_ERROR_DEVICE_HUNG ||
+           hr == DXGI_ERROR_DRIVER_INTERNAL_ERROR;
+}
 
 void RestoreCursorsOnError() {
     SystemParametersInfoW(SPI_SETCURSORS, 0, nullptr, 0);  // harmless if nothing was replaced
@@ -407,6 +421,9 @@ int Run(const Settings& s) {
     double lastDisplayQuery = QpcNow(), lastLayout = lastDisplayQuery;
     FrameMeter meter;
     meter.reset(lastDisplayQuery);
+    FrameTimes frameTimes;   // filled only with --frame-times
+    // A meter reset drops the frames counted so far: their gaps go with them.
+    const auto resetMeter = [&](double t) { meter.reset(t); frameTimes.clear(); };
     GpuFit fit;
     GameAlone alone;
     NearLimit nearLimit;
@@ -429,7 +446,7 @@ int Run(const Settings& s) {
             cur.quality = Quality::Low;
             fg.Resize(layout.capW, layout.capH, layout.outW, layout.outH, cur);
             pacer.reset();
-            meter.reset(t);
+            resetMeter(t);
             fit.settle(t);
             if (reread) alone.start(t, meter.totalSrc());
             Emit("{\"type\":\"fit\",\"quality\":\"low\",\"trial\":true}");
@@ -444,7 +461,21 @@ int Run(const Settings& s) {
     bool wasActive = false;
     CapturedFrame f;
     bool holding = false;  // captured frame waiting for the output clock (Pacer::wantsSource)
-    double lastBeat = 0;
+    double lastBeat = 0, lastDeviceCheck = 0;
+    CaptureWatch watch;    // no new frames: is the game still, or is the capture gone?
+    const auto hideOutput = [&] {
+        overlay.Show(false);
+        cursor.Restore();
+        fg.SetCursor(nullptr, 0, 0, 0, 0);
+    };
+    // Generation starts over, like after a pause: the frames from before are old.
+    const auto startOver = [&](double t) {
+        pacer.reset();
+        if (mode != MulMode::Off || !s.upscale) fg.ResetHistory();   // upscaling alone needs no pair: shown at once
+        resetMeter(t);
+        fit.settle(t);
+        frameTimes.pause();
+    };
 
     while (!g_cmd.quit) {
         MSG msg;
@@ -455,6 +486,14 @@ int Run(const Settings& s) {
         if (now - lastBeat >= kHeartbeatSec) {
             lastBeat = now;
             Emit("{\"type\":\"alive\"}");
+        }
+        // With a still picture nothing is drawn, so no call fails when the device goes: it is asked.
+        if (now - lastDeviceCheck >= 1.0) {
+            lastDeviceCheck = now;
+            for (ID3D11Device* d : {genDev.Get(), dispDev.Get()}) {
+                const HRESULT gone = d ? d->GetDeviceRemovedReason() : S_OK;
+                if (FAILED(gone)) { hideOutput(); throw HrError{gone, "device_lost"}; }
+            }
         }
 
         {   // commands
@@ -484,9 +523,11 @@ int Run(const Settings& s) {
         if (!active) {
             if (wasActive) {
                 meter.pause(now);
+                frameTimes.pause();
                 overlay.Show(false);
                 cursor.Restore();
                 fg.SetCursor(nullptr, 0, 0, 0, 0);
+                cap->EndProbe();
                 wasActive = false;
             }
             if (holding || cap->TryGet(f)) cap->Release();  // keep the capture queue drained
@@ -515,26 +556,56 @@ int Run(const Settings& s) {
             // after a pause the old pair is stale: start fresh
             pacer.reset();
             fg.ResetHistory();
-            meter.reset(now);
+            resetMeter(now);
+            frameTimes.pause();
             if (s.upscale) cursor.Activate(s.clipCursor ? &layout.client : nullptr);
             if (!startedOnce && mode != MulMode::Off && !s.upscale) alone.start(now, meter.totalSrc());
             startedOnce = true;
             wasActive = true;
-        } else if (s.upscale && s.clipCursor) {
+            watch.start(now);
+        } else if (s.upscale && s.clipCursor && !watch.hidden()) {
             cursor.UpdateClip(layout.client);
         }
 
         // 1) new captured frame? Looked for while one waits too: capture buffers left full
         // lose the game's next frames, and it reads as a slower game than it is.
-        if (cap->TryGet(f)) {
+        bool fresh = cap->TryGet(f);
+        // The last picture must not stay over a game that runs on (CaptureWatch.h). Looked at only while something
+        // of ours is on screen: the output window, or the cursor upscaling took over.
+        if (!fresh && (watch.hidden() || overlay.Visible() || cursor.Active())) {
+            if (watch.asking()) {
+                const auto answer = cap->ProbeAnswer(f, watch.hidden());
+                if (answer != ICapture::Probe::Waiting) {
+                    watch.onProbe(now, answer == ICapture::Probe::Alive);
+                    holding = holding && f.texture;
+                    fresh = answer == ICapture::Probe::Alive && watch.hidden() && f.texture;
+                }
+            }
+            switch (fresh ? CaptureWatch::Do::Nothing : watch.update(now, cap->Broken(), cap->CanProbe())) {
+            case CaptureWatch::Do::Nothing: break;
+            case CaptureWatch::Do::Probe: if (!cap->StartProbe()) watch.onProbe(now, false); break;
+            case CaptureWatch::Do::HideLost: EmitMsg("warning", "capture_lost"); [[fallthrough]];
+            case CaptureWatch::Do::HideQuiet: cap->EndProbe(); hideOutput(); break;
+            }
+        } else if (!fresh) {
+            if (watch.asking()) cap->EndProbe();
+            watch.start(now);
+        }
+        if (fresh) {
+            if (watch.asking()) cap->EndProbe();
+            if (watch.onFrame(now)) {   // the picture is back
+                startOver(now);
+                if (s.upscale) cursor.Activate(s.clipCursor ? &layout.client : nullptr);
+            }
             holding = true;
             meter.onSource(f.frames);
+            if (s.frameTimes) frameTimes.onSource(f.time > 0 ? f.time : now, f.frames);
             pacer.onArrival(f.time > 0 ? f.time : now, f.frames);
         }
         holding = holding && f.texture;
         const bool read = alone.reading(now, meter.totalSrc());
         if (readingAlone && !read) {
-            meter.reset(now);    // the output count starts with generation
+            resetMeter(now);    // the output count starts with generation
             fit.settle(now);
             showing = s.upscale; // and with a trial run
             // a game already near the limit has nothing to gain: it is shown as it is
@@ -551,20 +622,24 @@ int Run(const Settings& s) {
             holding = false;
             const UINT w = f.box.right - f.box.left, h = f.box.bottom - f.box.top;
             if (w == layout.capW && h == layout.capH) {
+                const bool analyse = mode != MulMode::Off;   // upscaling alone makes no frames
+                ID3D11Texture2D* t = f.texture;
+                D3D11_BOX b = f.box;
                 if (xcopy) {
-                    ID3D11Texture2D* t = xcopy->Copy(f.texture, f.box);
-                    D3D11_BOX b{0, 0, 0, w, h, 1};
-                    fg.PushFrame(t, b);
-                } else {
-                    fg.PushFrame(f.texture, f.box);
+                    t = xcopy->Copy(f.texture, f.box);       // null: too slow this once, the frame is skipped
+                    b = {0, 0, 0, w, h, 1};
                 }
-                pacer.onSource(f.time > 0 ? f.time : now, (fg.GenMs() + (xcopy ? xcopy->LastMs() : 0)) / 1000.0);
-                fg.MarkSubmitted(true);
+                if (t) {
+                    fg.PushFrame(t, b, analyse);
+                    pacer.onSource(f.time > 0 ? f.time : now, (fg.GenMs() + (xcopy ? xcopy->LastMs() : 0)) / 1000.0);
+                    fg.MarkSubmitted(true);
+                }
             }
             cap->Release();
             if (mode == MulMode::Off && fg.HasPair()) {   // pass-through (upscaling only)
-                ID3D11Texture2D* out = fg.Generate(1.f);
+                ID3D11Texture2D* out = fg.PassThrough();
                 overlay.Show(true);
+                if (s.frameTimes) frameTimes.onOutput(QpcNow());
                 overlay.Present(out, layout.offX, layout.offY, s.upscale, false);
                 fg.MarkSubmitted(false);
                 meter.onOutput(false);
@@ -583,8 +658,11 @@ int Run(const Settings& s) {
             }
         }
 
+        // nothing of ours on screen: the next output frame does not count the gap since the last one
+        if (!s.upscale && (bypass || !showing)) frameTimes.breakOutput();
+
         // 3) output on the pacer clock
-        if (mode != MulMode::Off && fg.HasPair() && pacer.active()) {
+        if (mode != MulMode::Off && fg.HasPair() && pacer.active() && !watch.hidden()) {
             OutputSlot slot = pacer.next();
             if (QpcNow() >= slot.presentAt) {
                 const float t = pacer.tFor(slot.displayAt);
@@ -599,6 +677,7 @@ int Run(const Settings& s) {
                         ID3D11Texture2D* out = fg.Generate(t);
                         if (showing) {
                             overlay.Show(true);
+                            if (s.frameTimes) frameTimes.onOutput(QpcNow());
                             overlay.Present(out, layout.offX, layout.offY, s.upscale, pacer.passesRefresh());
                         }
                         fg.MarkSubmitted(false);
@@ -610,7 +689,7 @@ int Run(const Settings& s) {
                 // sleep until the next present or a short capture poll interval
                 PreciseWaitUntil(timer, std::min(slot.presentAt, QpcNow() + 0.001));
             }
-        } else if (bypass) {
+        } else if (bypass || watch.hidden()) {
             CoarseWait(timer, 0.002);
         } else {
             PreciseWaitUntil(timer, QpcNow() + 0.001);
@@ -619,11 +698,16 @@ int Run(const Settings& s) {
         // 4) stats
         const double t2 = QpcNow();
         FrameMeter::Sample m;
-        if (meter.elapsed(t2) * 1000.0 >= s.statsMs && meter.take(t2, m)) {
+        const bool statsDue = meter.elapsed(t2) * 1000.0 >= s.statsMs;
+        if (statsDue && !meter.take(t2, m)) frameTimes.clear();   // the meter dropped this window too
+        else if (statsDue) {
             UINT shown = 0;
             if (overlay.ShownCount(shown)) { totalShown += shown - lastShown; lastShown = shown; }
             const Overlay::Timing pt = overlay.TakeTiming();
             const bool trial = mode != MulMode::Off && !bypass && !showing;
+            const bool hidden = watch.hidden();
+            const bool unseen = bypass || trial || hidden;
+            const double transferMs = xcopy ? xcopy->LastMs() : 0.0;
             char buf[1024];
             std::snprintf(buf, sizeof buf,
                           "{\"type\":\"stats\",\"srcFps\":%.1f,\"outFps\":%.1f,\"multiplier\":%.2f,"
@@ -633,11 +717,12 @@ int Run(const Settings& s) {
                           "\"clockSec\":%.4f,\"measuredSec\":%.3f,\"activeSec\":%.3f,\"divider\":%d,"
                           "\"intervalMs\":%.3f,\"p10Ms\":%.3f,\"p50Ms\":%.3f,\"p90Ms\":%.3f,"
                           "\"presents\":%d,\"waitMs\":%.2f,\"presentMs\":%.2f,\"maxPresentMs\":%.2f,\"aloneFps\":%.1f,"
-                          "\"idle\":%s,\"gpuBusy\":%llu,\"trial\":%s}",
+                          "\"idle\":%s,\"gpuBusy\":%llu,\"trial\":%s",
                           m.srcFps(), m.outFps(), m.multiplier(), int(mode), disp.hz,
-                          bypass || trial ? 0.0 : pacer.delayMs(), bypass || trial ? 0.0 : pacer.addedLatencyMs(),
+                          unseen ? 0.0 : pacer.delayMs(),
+                          unseen ? 0.0 : pacer.addedLatencyMs(fg.GenMs() + fg.AnalyzeMs() + transferMs, mode != MulMode::Off),
                           bypass ? 0.0 : fg.GenMs(), bypass ? 0.0 : fg.AnalyzeMs(),
-                          xcopy ? xcopy->LastMs() : 0.0, (unsigned long long)pacer.stats.late,
+                          transferMs, (unsigned long long)pacer.stats.late,
                           (unsigned long long)pacer.stats.skipped, (unsigned long long)meter.totalSrc(),
                           (unsigned long long)meter.totalOut(), (unsigned long long)meter.totalRepeat(),
                           (unsigned long long)totalShown, t2, m.seconds, meter.activeSec(),
@@ -646,7 +731,14 @@ int Run(const Settings& s) {
                           pacer.percentile(0.9) * 1000.0, pt.count, pt.waitMs, pt.presentMs, pt.maxMs,
                           alone.fps(t2), resting ? "true" : "false", (unsigned long long)gpuBusy,
                           trial ? "true" : "false");
-            Emit(buf);
+            std::string line = buf;
+            line += ",\"state\":\"";
+            line += hidden ? "hidden" : mode == MulMode::Off ? (s.upscale ? "upscale" : "off") : readingAlone ? "alone"
+                  : resting ? "resting" : trial ? "trial" : "shown";
+            line += '"';
+            if (s.frameTimes) line += frameTimes.takeJson();
+            line += '}';
+            Emit(line);
 
             // Fewer frames than the game, and fewer than asked for (a rate under the game's is the user's choice).
             // Early on, also fewer than the game had on its own: generation is costing more than it adds.
@@ -654,7 +746,7 @@ int Run(const Settings& s) {
             if (pc.targetFps > 0) beat = std::min(beat, pc.targetFps * 0.9);
             const bool losing = m.outFps() < beat;
             const double outFloor = std::max(std::min(m.srcFps() * 1.05, pacer.outputFps() * 0.9), beat);
-            const bool generating = mode != MulMode::Off && !resting && !readingAlone;
+            const bool generating = mode != MulMode::Off && !resting && !readingAlone && !hidden;   // hidden: no verdict
             const bool onScreen = generating && showing;
             const bool under = onScreen && !s.upscale && fit.behind(t2, m.outFps(), outFloor);
             const bool missing = onScreen && fit.update(t2, pacer.stats.skipped + gpuBusy);
@@ -665,7 +757,7 @@ int Run(const Settings& s) {
                 fg.ResetHistory();
                 if (!nearLimit.resting()) {
                     alone.set(t2, m.srcFps());
-                    meter.reset(t2);
+                    resetMeter(t2);
                     fit.settle(t2);
                     showing = s.upscale;    // generation starts with a trial run
                 }
@@ -749,7 +841,8 @@ static int Main(int argc, wchar_t** argv) {
     } catch (const HrError& e) {
         char buf[64];
         std::snprintf(buf, sizeof buf, " (hr=0x%08lX)", static_cast<unsigned long>(e.hr));
-        EmitMsg("error", std::string(e.what) + buf);
+        const std::string what = e.what;
+        EmitMsg("error", (DeviceGone(e.hr) && what != "device_lost" ? "device_lost: " + what : what) + buf);
         RestoreCursorsOnError();
         return 3;
     } catch (const std::exception& e) {

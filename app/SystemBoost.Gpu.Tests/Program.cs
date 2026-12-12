@@ -29,6 +29,7 @@ internal sealed class Rig
     public bool Terms = true;
     public bool Dll = true, Laptop, Allowed = true;
     public int Changed;
+    public string? TuningBlock, ProfileBlock;   // protection mode's reason, null: allowed
     public DateTime Now = new(2026, 11, 17, 3, 0, 0, DateTimeKind.Utc);
     public readonly AmdGpuBackend Amd;
 
@@ -45,6 +46,8 @@ internal sealed class Rig
             TuningAllowed = () => Allowed,
             Choice = () => Choice,
             Consented = name => Consent(name),
+            TuningBlocked = () => TuningBlock,
+            ProfileBlocked = _ => ProfileBlock,
             AmdTermsOk = () => Terms,
             Log = Logs.Add,
             Notice = Notices.Add,
@@ -681,6 +684,57 @@ internal static partial class Program
             Eq(null, await r.Amd.RevertGameProfileAsync(rec), "revert");
             Eq(('0', '1'), (r.Gpu.AntiLag, r.Gpu.Chill), "back");
             Eq(null, r.Amd.TakeRevertNote(), "nothing to report");
+        });
+
+        // ---------------------------------------------------------------- protection mode (GameCompatGuard)
+        Test("protection mode: a tuning is refused with the game's reason, not as a missing consent", async () =>
+        {
+            var r = new Rig { TuningBlock = "Some Game: 이 게임이 실행 중인 동안에는" };
+            r.Choice = new AmdGpuChoice { PowerPct = 5 };
+            Eq(r.TuningBlock + U, await r.Amd.ApplyTuningAsync(), "manual");
+            Eq(r.TuningBlock + U, await r.Amd.ApplyAutoTuningAsync(GpuAutoTuning.Undervolt), "auto");
+            r.TuningBlock = null;
+            r.Consent = _ => false;
+            Eq(OverclockNotice.NotAgreed + U, await r.Amd.ApplyTuningAsync(), "consent keeps its own line");
+            Eq(0, r.Gpu.Writes.Count, "nothing written");
+        });
+
+        Test("protection mode: turning a tuning off and the factory reset are never refused", async () =>
+        {
+            var r = new Rig();
+            r.Choice = new AmdGpuChoice { PowerPct = 5 };
+            True((await r.Amd.ApplyTuningAsync()).StartsWith("적용했어요", StringComparison.Ordinal), "on");
+            r.TuningBlock = r.ProfileBlock = "blocked";
+            r.Consent = _ => false;
+            Eq(null, await r.Amd.RevertTuningAsync(r.Journal.Backups.Single()), "off");
+            True(r.Gpu.AtFactory, "values back");
+            r.Gpu.Power = 7;
+            Eq("공장 초기값으로 돌렸어요", await r.Amd.ResetToFactoryAsync(), "reset");
+            True(r.Gpu.AtFactory, "factory");
+        });
+
+        Test("protection mode: Anti-Lag and Chill are not switched for a blocked game", async () =>
+        {
+            var r = new Rig { ProfileBlock = "보호 모드" };
+            Eq("보호 모드" + U, await r.Amd.ApplyGameProfileAsync("cs2.exe"), "text");
+            Eq(0, r.Gpu.Writes.Count, "nothing written");
+            Eq(0, r.Journal.Backups.Count, "no record");
+        });
+
+        Test("protection mode: a block during the game puts Anti-Lag and Chill back once, and nothing comes on by itself", async () =>
+        {
+            var r = new Rig();
+            await r.Amd.ApplyGameProfileAsync("game.exe");
+            await r.Amd.WatchProfileAsync();
+            Eq(('1', '0'), (r.Gpu.AntiLag, r.Gpu.Chill), "no block: stays");
+            r.ProfileBlock = "보호 모드";
+            await r.Amd.WatchProfileAsync();
+            Eq(('0', '1'), (r.Gpu.AntiLag, r.Gpu.Chill), "back");
+            Eq(0, r.Journal.Backups.Count, "record done");
+            True(r.Notices.Single().EndsWith("보호 모드", StringComparison.Ordinal), "the user is told why");
+            r.ProfileBlock = null;
+            await r.Amd.WatchProfileAsync();
+            Eq(('0', '1'), (r.Gpu.AntiLag, r.Gpu.Chill), "unblocked: still off");
         });
 
         Test("game profile: nothing to change, no record", async () =>

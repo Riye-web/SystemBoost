@@ -5,10 +5,12 @@
 //   node test_alert.mjs
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
+import { SELLER_SET } from "./fake_seller.mjs";
 import worker from "./src/index.js";
 import { dueForReminder } from "./src/seller_alert.js";
 
 const kv = new Map(), md = new Map();
+kv.set("config:support", SELLER_SET);   // without the seller's details nothing is for sale
 let puts = 0, lists = 0;
 const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
 // a made-up address of the right shape, built here so no webhook address is ever written out whole

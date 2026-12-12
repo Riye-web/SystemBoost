@@ -94,7 +94,11 @@ public static class FpsOverlay
         if (_run != null || _backend == null) return;
         var run = _run = new CancellationTokenSource();
         SetStatus("FPS 측정을 준비하는 중… (관리자 권한을 물어볼 수 있어요)");
-        var error = await _backend.FpsLiveStartAsync();
+        // protection mode before the first session too: with a protected game running it starts paused
+        bool blocked = await Task.Run(() => Services.GameCompat.GameCompatGuard.PcWideBlock(Services.GameCompat.CompatFeature.FpsMeasurement)) != null;
+        if (run.IsCancellationRequested) return;
+        _paused = blocked;
+        var error = _paused ? null : await _backend.FpsLiveStartAsync();
         if (run.IsCancellationRequested)   // turned off while Windows was asking
         {
             if (error == null && _run == null) await _backend.FpsLiveStopAsync();
@@ -107,11 +111,16 @@ public static class FpsOverlay
             SetStatus(error);
             return;
         }
-        SetStatus("켜져 있어요 · 게임 화면이 앞에 있으면 구석에 떠요");
+        if (!_paused) SetStatus("켜져 있어요 · 게임 화면이 앞에 있으면 구석에 떠요");   // paused: the first look below says why
         _window ??= new FpsOverlayWindow();
         _window.SetHiddenFromCapture(HideFromCapture);
+        int tick = 0;
         while (!run.IsCancellationRequested)
         {
+            // protection mode: the event-tracing session sees every program's frames, so it stops while a game with
+            // an anti-cheat runs (FpsMeasurement) and starts again after (checked every 5 s, off the UI thread)
+            if (tick++ % 10 == 0 && await PauseForProtectedAsync(run)) { try { await Task.Delay(TickMs, run.Token); } catch (TaskCanceledException) { } continue; }
+            if (_paused) { try { await Task.Delay(TickMs, run.Token); } catch (TaskCanceledException) { } continue; }
             if (!_backend.FpsLiveRunning) { await StopAsync("FPS 측정이 멈췄어요. 다시 켜 주세요"); Store(Load() with { On = false }); return; }
             try { await TickAsync(); }
             catch (Exception) { _window?.Hide(); }
@@ -119,8 +128,46 @@ public static class FpsOverlay
         }
     }
 
+    private static bool _paused;
+    private static uint _decidedPid;
+    private static bool _overlayAllowed;
+    private static long _decidedAt;
+
+    /// True while paused for a protected game. Stops or restarts the counting session as that changes.
+    private static async Task<bool> PauseForProtectedAsync(CancellationTokenSource run)
+    {
+        var why = await Task.Run(() => Services.GameCompat.GameCompatGuard.PcWideBlock(Services.GameCompat.CompatFeature.FpsMeasurement));
+        if (run.IsCancellationRequested || _backend == null) return true;
+        if (why != null)
+        {
+            if (!_paused) { _paused = true; Hide(); await _backend.FpsLiveStopAsync(); }
+            SetStatus("보호 모드로 잠시 멈췄어요: " + why);
+            return true;
+        }
+        if (_paused)
+        {
+            var error = await _backend.FpsLiveStartAsync();
+            if (run.IsCancellationRequested)   // turned off meanwhile
+            {
+                if (error == null && _run == null) await _backend.FpsLiveStopAsync();
+                return true;
+            }
+            if (error != null && BoostHelper.DeferredText.StartsWith(error, StringComparison.Ordinal)) { SetStatus(error); return true; }   // no prompt came up: tried again
+            if (error != null)   // as at the start: off, so a declined administrator prompt does not come back every 5 s
+            {
+                Store(Load() with { On = false });
+                await StopAsync(error);
+                return true;
+            }
+            _paused = false;
+            SetStatus("켜져 있어요 · 게임 화면이 앞에 있으면 구석에 떠요");
+        }
+        return false;
+    }
+
     private static async Task StopAsync(string status)
     {
+        _paused = false;
         _run?.Cancel();
         _run = null;
         _window?.Hide();
@@ -145,6 +192,16 @@ public static class FpsOverlay
         if (front != IntPtr.Zero) GetWindowThreadProcessId(front, out pid);
         GetWindowThreadProcessId(GetShellWindow(), out var shell);
         if (pid == 0 || pid == Environment.ProcessId || pid == shell) { Hide(); return; }   // desktop, taskbar, File Explorer, this app
+        // protection mode for the window over this game (Overlay), decided again every 5 s or for a new program
+        if (pid != _decidedPid || Environment.TickCount64 - _decidedAt > 5000)
+        {
+            var target = Services.GameCompat.GameCompatGuard.TargetOfHwnd(front);
+            var decision = await Task.Run(() => Services.GameCompat.GameCompatGuard.Decide(Services.GameCompat.CompatFeature.Overlay, target));
+            (_decidedPid, _overlayAllowed, _decidedAt) = (pid, decision.Allowed, Environment.TickCount64);
+            if (!decision.Allowed) SetStatus("이 게임 위에는 띄우지 않아요: " + decision.Reason);
+            else if (Status.StartsWith("이 게임 위에는")) SetStatus("켜져 있어요 · 게임 화면이 앞에 있으면 구석에 떠요");
+        }
+        if (!_overlayAllowed) { Hide(); return; }
         var read = await _backend!.FpsLiveReadAsync((int)pid);
         if (read is not { } r || (pid != _shownPid && r.Steady < ShowAfterSeconds) || _run == null) { Hide(); return; }
         string big;

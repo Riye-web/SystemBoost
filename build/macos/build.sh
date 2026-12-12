@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SystemBoost macOS build: engine (Swift/Metal) + app (Avalonia) -> .app -> Velopack .pkg + updates
-# Requirements: Xcode 15+ command line tools, .NET 8 SDK, vpk (dotnet tool install -g vpk --version 0.0.1298).
+# Requirements: Xcode 15+ command line tools, the .NET 10 SDK in global.json, vpk (dotnet tool install -g vpk --version 0.0.1298 --allow-roll-forward).
 # Optional signing/notarization (needed so Gatekeeper opens it without warnings):
 #   SIGN_IDENTITY="Developer ID Application: ..."  INSTALL_IDENTITY="Developer ID Installer: ..."
 #   NOTARY_PROFILE=<notarytool keychain profile>

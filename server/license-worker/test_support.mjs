@@ -5,6 +5,7 @@
 //   node test_support.mjs
 import assert from "node:assert/strict";
 import { createHash, createHmac, generateKeyPairSync } from "node:crypto";
+import { SELLER_SET } from "./fake_seller.mjs";
 import worker from "./src/index.js";
 import { DatabaseSync } from "node:sqlite";
 import { existsSync, readFileSync } from "node:fs";
@@ -147,7 +148,7 @@ assert.equal(info.refundDays, 7);
 assert.deepEqual(info.faq, DEFAULT_FAQ.ko, "no FAQ in the dashboard: the built-in one");
 assert.equal(info.faqDefault, true);
 assert.deepEqual(info.categories.map(c => c.id), ["pay", "deposit", "refund", "bug", "howto", "idea", "other"]);   // 0.8.14: deposit (입금 확인)
-assert.deepEqual(info.refundReasons.map(c => c.id), ["change_mind", "not_working", "double", "other"]);
+assert.deepEqual(info.refundReasons.map(c => c.id), ["change_mind", "blocked", "not_working", "double", "other"]);
 assert.ok(info.categories.every(c => c.ko && !("en" in c)) && info.refundReasons.every(c => c.ko && !("en" in c)), "Korean only");
 assert.deepEqual(Object.values(info.seller), ["", "", "", "", "", "", "", ""], "no business registration yet: empty seller fields");
 assert.match(info.policy.title, /제9조/);
@@ -541,6 +542,7 @@ assert.ok(await logHas("문의 삭제"));
 // ---------------------------------------------------------------- refund: manual payment, approve / reject / done
 freshDay();
 await adm("/pay-links", { yearly: "https://pay.example/y", monthly: "https://pay.example/m" });
+kv.set("config:support", SELLER_SET);   // without the seller's details nothing is for sale
 const mo = await j("/order?plan=yearly&method=manual", { method: "POST" });   // no Content-Type: /order is as before
 assert.match(mo.code, /^SB-/);
 await j("/order/paid?code=" + mo.code, { method: "POST", body: JSON.stringify({ payer: "홍길동" }) });
@@ -956,6 +958,7 @@ freshDay();
 assert.equal((await reply(lastT.id, lastT.token, "다음 날")).http, 200, "a new day, a new budget");
 
 // ---------------------------------------------------------------- config (dashboard)
+kv.delete("config:support");   // as nothing was ever saved
 let cfg = await adm("/support/config");
 assert.deepEqual(cfg.config, { seller: { name: "", rep: "", address: "", bizNo: "", mailOrderNo: "", email: "", phone: "", hours: "" },
                                privacy: { dbRegion: "", effectiveDate: "" }, notice: "", refundDays: 7, faq: [], open: true });
@@ -1093,7 +1096,7 @@ assert.ok(html.includes('<a id="privacyNav" href="/privacy" data-t="privacy"></a
   assert.equal(p1.html.split("시행일: 2026년 1월 1일").length - 1, 2, "the effective date is the start of accounts v2");
   // what the policy says about the code (src/index.js, src/support.js, src/stats.js, supabase/accounts.sql)
   for (const fact of ["마지막으로 틀린 뒤 15분", "보관 기간을 정하지 않았어요 — 판매자가 지울 때까지", "결제와 환불 문의는 3년, 그 밖의 문의는 1년", "마지막 연결 뒤 90일",
-                      "마지막 요청 뒤 1시간까지", "<td>판매자 작업 기록</td><td>180일</td>", "주문이 마지막으로 바뀐 날부터 90일", "카드 결제 7일, 직접 결제 30일", "IP 주소를 저장하지 않아요"])
+                      "마지막 요청 뒤 1시간까지", "<td>판매자 작업 기록</td><td>180일</td>", "주문이 마지막으로 바뀐 날부터 90일", "주문이 마지막으로 바뀐 날(승인, 환불)부터 5년", "결제한 것과 환불한 것은 마지막으로 바뀐 날부터 5년, 결제되지 않은 시도는 90일", "카드 결제 7일, 직접 결제 30일", "IP 주소를 저장하지 않아요"])
     assert.ok(p1.html.includes(fact), "the policy says: " + fact);
   assert.ok(!/3일 시험 키|시험 키를 제공/.test(p1.html));
 

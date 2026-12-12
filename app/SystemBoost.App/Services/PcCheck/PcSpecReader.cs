@@ -112,13 +112,30 @@ public static class PcSpecReader
                     var name = (d.Description ?? "").Trim();
                     var vendor = PcSpecParse.VendorOf(d.VendorId);
                     long mb = (long)(d.DedicatedVideoMemory / (1024 * 1024));
-                    list.Add(new GpuSpec(name, vendor, PcSpecParse.GuessIntegrated(vendor, name, mb), mb));
+                    list.Add(new GpuSpec(name, vendor, PcSpecParse.GuessIntegrated(vendor, name, mb), mb, FeatureLevel: Safe(() => FeatureLevelOf(adapter), 0)));
                 }
                 finally { Marshal.ReleaseComObject(adapter); }
             }
         }
         finally { Marshal.ReleaseComObject(factory); }
         return list;
+    }
+
+    // The highest Direct3D 11 feature level of an adapter: D3D11CreateDevice without a device (ppDevice null only reports
+    // whether it would work and at which level). sb_framegen asks for 11_1 or 11_0 (native/sbfe2/src/gpu/GpuKit.cpp).
+    private static int FeatureLevelOf(IDXGIAdapter1 adapter)
+    {
+        int[] levels = { 0xc100, 0xc000, 0xb100, 0xb000, 0xa100, 0xa000 };
+        var ptr = Marshal.GetComInterfaceForObject(adapter, typeof(IDXGIAdapter1));
+        try
+        {
+            int hr = D3D11CreateDevice(ptr, 0 /* D3D_DRIVER_TYPE_UNKNOWN */, IntPtr.Zero, 0, levels, (uint)levels.Length, 7 /* D3D11_SDK_VERSION */,
+                                       IntPtr.Zero, out int got, IntPtr.Zero);
+            if (hr == unchecked((int)0x80070057))   // E_INVALIDARG: a runtime without 12_x levels, ask again from 11_1
+                hr = D3D11CreateDevice(ptr, 0, IntPtr.Zero, 0, levels[2..], (uint)(levels.Length - 2), 7, IntPtr.Zero, out got, IntPtr.Zero);
+            return hr >= 0 ? got : 0;
+        }
+        finally { Marshal.Release(ptr); }
     }
 
     private static async Task<IReadOnlyList<(string Value, string Name, bool Integrated)>> EngineGpusAsync()
@@ -409,6 +426,7 @@ public static class PcSpecReader
     [DllImport("kernel32", SetLastError = true)] private static extern uint GetSystemFirmwareTable(uint provider, uint tableId, byte[]? buffer, uint size);
     [DllImport("kernel32", SetLastError = true)] private static extern bool GetSystemPowerStatus(out SystemPowerStatus status);
     [DllImport("kernel32")] private static extern IntPtr LocalFree(IntPtr p);
+    [DllImport("d3d11", ExactSpelling = true)] private static extern int D3D11CreateDevice(IntPtr adapter, int driverType, IntPtr software, uint flags, int[] levels, uint count, uint sdk, IntPtr device, out int level, IntPtr context);
     [DllImport("dxgi", ExactSpelling = true)] private static extern int CreateDXGIFactory1(ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out IDXGIFactory1? factory);
     [DllImport("user32", CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern bool EnumDisplayDevicesW(string? device, uint index, ref DisplayDevice info, uint flags);
     [DllImport("user32", CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern bool EnumDisplaySettingsW(string? device, int mode, ref DevMode info);

@@ -40,6 +40,10 @@ internal sealed class AmdHost
     /// A consent to the current overclocking notice is on record for the card of this name (OcConsent.Valid).
     /// No consent unless the app or a test says so.
     public Func<string, bool> Consented { get; init; } = _ => false;
+    /// Protection mode, apart from the consent: why no tuning may be written now (a game with an anti-cheat runs), or why
+    /// the 3D settings may not be switched for this game (program name). Null: allowed. Putting back never asks these.
+    public Func<string?> TuningBlocked { get; init; } = () => null;
+    public Func<string, string?> ProfileBlocked { get; init; } = _ => null;
     /// The separate consent to Article 12-2 is given or not needed (AmdTerms.Ok). False: no amd.* command is sent.
     /// True unless the app or a test says otherwise, so a build without the gate behaves as before.
     public Func<bool> AmdTermsOk { get; init; } = () => true;
@@ -173,6 +177,7 @@ internal sealed class AmdGpuBackend : IGpuVendorBackend
         if (AmdProtocol.InfoProblem(info) is { } problem) return problem + AmdProtocol.Unchanged;
         var g = Gpu!;
         if (!g.AntiLag.Ok && !g.Chill.Ok) return GpuCapabilities.NotOnThisCard + AmdProtocol.Unchanged;
+        if (_host.ProfileBlocked(game ?? "") is { } blocked) return blocked + AmdProtocol.Unchanged;
         var e = await _admin.EnsureAsync();
         if (e != null) return e;
         var now = await ProfileAsync(_admin, g.Index);
@@ -211,6 +216,28 @@ internal sealed class AmdGpuBackend : IGpuVendorBackend
         if (plan.ChillSet != '-') done.Add(after.Length > 1 && after[1] == "0" ? "Radeon Chill을 껐어요" : "Radeon Chill을 끄지 못했어요");
         if (now.Boost != '-') done.Add($"Radeon Boost {AmdProtocol.SwitchText(now.Boost)} (바꾸지 않아요)");
         return string.Join(" · ", done);
+    }
+
+    private BoostBackup? _stuckProfile;
+
+    /// While a game runs: the 3D settings are the driver's for every game, so they go back as soon as protection mode
+    /// blocks them (a game with an anti-cheat started). They come on again only with the next game's start.
+    public async Task WatchProfileAsync()
+    {
+        var mine = _journal.Backups.FirstOrDefault(b => b.Kind == AmdProtocol.ProfileKind);
+        if (mine == null || ReferenceEquals(mine, _stuckProfile) || !_admin.Running || WaitsForTerms || _host.ProfileBlocked(mine.Target) is not { } blocked) return;
+        if (await RevertGameProfileAsync(mine) is { } failed)
+        {
+            _stuckProfile = mine;   // said once; the game's end and '전체 되돌리기' try again
+            _host.Log("AMD 3D 설정을 되돌리지 못했어요: " + failed);
+            return;
+        }
+        _journal.Backups.Remove(mine);
+        _journal.Save();
+        var line = "AMD 3D 설정(Anti-Lag·Radeon Chill)을 원래대로 돌렸어요. " + blocked;
+        _host.Log(line);
+        _host.Notice(line);
+        _host.Changed();
     }
 
     private static string Describe(AmdProfileState s)
@@ -318,6 +345,7 @@ internal sealed class AmdGpuBackend : IGpuVendorBackend
             if (target.Empty) return (none, "아래에서 값을 바꾼 뒤 켜 주세요" + AmdProtocol.Unchanged);
             if (AmdProtocol.Check(g, target) is { } bad) return (none, AmdProtocol.ErrorText(bad) + AmdProtocol.Unchanged);
         }
+        if (_host.TuningBlocked() is { } blocked) return (none, blocked + AmdProtocol.Unchanged);
         // lowering can make a card unstable too (an undervolt is a lowering), so every AMD tuning needs the notice agreed
         // to for this card; checked before the administrator prompt
         if (!_host.Consented(g.Name)) return (none, OverclockNotice.NotAgreed + AmdProtocol.Unchanged);

@@ -13,32 +13,42 @@ Claude는 커밋과 .cmd까지만 만듭니다.
 
 ## 1. 문제 있는 릴리스의 배포 멈추기 (몇 분)
 
-앱은 "정식(Latest) 릴리스"만 업데이트로 받고(`Services/Updater.cs`, prerelease = false), 다운로드 페이지도
-`releases/latest/download/...`라서 정식 릴리스 중 가장 새것을 가리킵니다. 문제 있는 릴리스를 **시험판(pre-release)으로 바꾸면**
-- 아직 업데이트하지 않은 사용자는 그 버전을 받지 않고,
-- 다운로드 페이지는 바로 전 정식 릴리스를 내려줍니다.
+0.9.0부터는 바탕화면의 **배포 멈추기 .cmd**(`build\windows\new_release_cmd.ps1 -Kind rollback`으로 만든 것)를 씁니다.
+문제 있는 릴리스를 **초안(draft)으로 숨기고** 바로 전 정식 릴리스를 다시 최신(Latest)으로 표시합니다.
+- 아직 업데이트하지 않은 앱(0.8.x 포함)은 그 버전을 받지 않고, 다운로드 페이지는 바로 전 정식 릴리스를 내려줍니다.
+- 시험판(pre-release)으로 바꾸는 예전 방법은 이제 쓰지 않습니다. 0.9.0의 베타 채널 앱은 시험판도 읽어서 그 버전을 받을 수 있습니다.
+- 같은 .cmd의 2번으로 다시 공개할 수 있습니다(판매자 서명이 있는 릴리스만). 릴리스와 태그는 지우지 않습니다.
+- 새 릴리스도 처음에는 초안이고, 판매자 PC에서 서명한 뒤에 공개됩니다(README '업데이트 서명'). 숨긴 릴리스를 출시 .cmd로 다시 돌리면 공개할지 물어봅니다.
+- 다시는 설치되면 안 되는 버전이 있으면, 고친 버전의 `UpdateKeys.MinVersion`을 그보다 높게 올려서 출시합니다. 그 업데이트를 본 앱은 그 아래 버전으로 되돌리지도 않습니다.
 
 ```
-gh release edit v0.8.15 --prerelease --repo Riye-web/SystemBoost
-gh release edit v0.8.15 --prerelease --repo Riye-web/SystemBoost-releases   (새 저장소에도 올렸다면)
+gh release edit v0.9.1 --draft=true --repo Riye-web/SystemBoost      (직접 할 때)
+gh release edit v0.9.0 --latest --repo Riye-web/SystemBoost
 ```
 
 주의
-- 이미 그 버전으로 업데이트한 사용자의 앱은 **자동으로 예전 버전으로 돌아가지 않습니다**. Velopack은 더 높은 버전으로만 업데이트합니다. 그래서 2번(더 높은 번호로 고친 버전)을 꼭 내야 합니다.
+- 이미 그 버전으로 업데이트한 PC는 저절로 돌아가지 않습니다. 0.9.0 이상은 (1) 앱이 10분 안에 3번 연속 켜지지 않고 직전 버전 기록이 있으면 되돌릴지 묻고,
+  (2) 그 앱에 원격 기능 스위치의 공개 키가 들어 있으면 `{"feature":"app","from":"0.9.1","to":"0.9.1","rollbackTo":"0.9.0"}` 규칙을 서명해 관리자 화면
+  '기능 스위치'에 올려 기능을 끄고 되돌리기를 권할 수 있습니다(되돌아갈 버전 파일이 PC에 있을 때). 스위치에는 끝나는 날이 있어서, 그 전에 다시 올려야 계속 꺼져 있습니다.
+  되돌아간 PC는 자동 업데이트가 꺼질 수 있으니 고친 버전을 내면 다시 켜 달라고 알립니다. 그래도 2번(더 높은 번호로 고친 버전)을 내는 것이 기본입니다.
 - 릴리스나 태그를 지우지 마세요. 지우면 델타 업데이트의 기준 파일이 사라집니다.
+- 이 파일은 `node build/windows/rehearse_rollback.mjs`로 가짜 GitHub에서 연습합니다.
+- 산 사람이 쓰던 유료 기능을 스위치나 새 버전으로 막았다면, 바뀐 날부터 30일 안에 요청하는 사람에게 그 기간에 낸 돈을 모두 돌려줍니다(사용권 계약 제9조의2 제4항).
 
 ## 2. 긴급 수정 (고친 버전을 더 높은 번호로)
 
-1. `C:\dev\SystemBoost-preview`에서 `hotfix/0.8.15` 같은 브랜치를 만들고 고칩니다.
+1. 마지막 릴리스(`main`)에서 `hotfix/0.8.15` 같은 브랜치를 만들고 고칩니다. 작업 폴더는 `C:\dev\SystemBoost`이고, 그 폴더에서 다른 작업이 진행 중이면
+   `git -C C:\dev\SystemBoost worktree add C:\dev\wt-hotfix -b hotfix/0.8.15 main`으로 따로 만든 폴더에서 고칩니다.
    - 문제 커밋을 통째로 빼려면 `git revert <커밋>`(기록을 지우지 않고 되돌리는 새 커밋)을 씁니다. `reset --hard`나 강제 푸시는 쓰지 않습니다.
 2. `app/SystemBoost.App/SystemBoost.App.csproj`의 `<Version>`을 올립니다(예: 0.8.14 → 0.8.15). 같은 번호나 낮은 번호는 사용자에게 가지 않습니다.
 3. `RELEASE_NOTES.md` 맨 위에 새 버전 칸을 쓰고, 무엇을 고쳤는지 사용자 말로 적습니다.
 4. 빌드와 시험
    - 앱: `dotnet build app\SystemBoost.App\SystemBoost.App.csproj -c Release` (오류 0)
-   - 서버를 건드렸다면: `server/license-worker`에서 `node test_*.mjs` 전부
+   - 앱 테스트: `app`의 `SystemBoost.*.Tests` 전부(`dotnet run --project <폴더> -c Release`, CI와 같음)
+   - 서버를 건드렸다면: `server/license-worker`에서 `npm ci --ignore-scripts` 후 `node test_*.mjs` 전부
    - 바꾼 부분은 숨긴 데스크톱이나 새 Windows 사용자 계정에서 직접 확인합니다(실제 서버에 연결되니 결제는 하지 않습니다).
-5. 브랜치를 preview에 합치고, Claude가 바탕화면에 `SystemBoost v0.8.15 배포.cmd`를 만듭니다.
-   사장님이 누르면 main에 올리고 → GitHub에서 빌드와 테스트가 통과할 때만 → 태그를 올려 릴리스됩니다.
+5. 고친 브랜치를 그대로 두고, Claude가 바탕화면에 `SystemBoost v0.8.15 배포.cmd`를 만듭니다.
+   사장님이 누르면 검사 → main에 올리고 → GitHub에서 빌드와 테스트가 통과할 때만 → 서버를 올리고 → 태그를 올려 초안 릴리스를 만들고 → 서명한 뒤 공개하고 → 사이트를 올립니다.
 6. 릴리스가 올라오면 1번에서 시험판으로 바꾼 릴리스는 그대로 둡니다.
 
 ### "릴리스 되돌리기"가 필요할 때 (롤포워드)
@@ -47,7 +57,7 @@ gh release edit v0.8.15 --prerelease --repo Riye-web/SystemBoost-releases   (새
 **마지막으로 괜찮았던 코드를 더 높은 번호로 다시 냅니다.**
 
 1. 1번으로 문제 버전의 배포를 멈춥니다.
-2. `git switch -c revert/0.8.16 preview` 다음, 문제 버전에서 들어간 커밋을 `git revert`로 하나씩 되돌립니다
+2. `git switch -c revert/0.8.16 main` 다음, 문제 버전에서 들어간 커밋을 `git revert`로 하나씩 되돌립니다
    (EULA나 서버와 맞물린 커밋은 함께 되돌려야 하는지 확인합니다).
 3. 버전을 문제 버전보다 높게 올리고(예: 0.8.16), RELEASE_NOTES에 "0.8.15의 변경을 되돌렸어요"와 이유를 적습니다.
 4. 2번의 4~5단계와 같습니다.
@@ -66,9 +76,9 @@ gh release edit v0.8.15 --prerelease --repo Riye-web/SystemBoost-releases   (새
 서버 코드는 배포할 때마다 버전이 남고, 이전 버전으로 되돌릴 수 있습니다.
 
 ```
-cd C:\dev\SystemBoost-preview\server\license-worker
-npx wrangler deployments list          # 최근 배포와 버전 ID
-npx wrangler rollback <버전 ID> --message "이유"
+cd C:\dev\SystemBoost\server\license-worker
+wrangler deployments list          # 최근 배포와 버전 ID
+wrangler rollback <버전 ID> --message "이유"
 ```
 
 - 되돌리는 것은 **코드뿐**입니다. KV에 이미 쓴 데이터(주문, 키, 고객센터 문의), Supabase의 데이터, Secret 값은 그대로입니다.

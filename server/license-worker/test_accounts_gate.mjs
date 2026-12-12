@@ -6,7 +6,7 @@
 // This runs that server (its src/ from git, in a temporary folder, on its own SQL) beside today's Worker and sends both the
 // same requests: the replies and what goes to the database must match. Then /privacy before and after the start, the
 // switch at the start, and a missing or broken ACCOUNTS_V2_FROM. Made-up keys and passwords only; nothing leaves this process.
-//   node test_accounts_gate.mjs        (PGlite: npm i --no-save @electric-sql/pglite; needs git with commit 776dd71)
+//   node test_accounts_gate.mjs        (PGlite: npm ci --ignore-scripts; needs git with commit 776dd71)
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
@@ -16,10 +16,12 @@ import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
 import { pgcrypto } from "@electric-sql/pglite/contrib/pgcrypto";
+import { SELLER_SET } from "./fake_seller.mjs";
 import worker from "./src/index.js";
 import { fakeStats } from "./fake_stats.mjs";
 import { accountsV2Day, accountsV2From, accountsV2Open } from "./src/accounts_gate.js";
 import { PRIVACY_HTML } from "./src/privacy_page.js";
+import { PRIVACY_KEEP_CSS } from "./src/support.js";
 import { PRIVACY_PREV_HTML } from "./src/privacy_prev_page.js";
 import { DEFAULT_FAQ, PRIVACY_EMPTY, PRIVACY_PRE_CSS } from "./src/support.js";
 
@@ -105,6 +107,7 @@ const kst = t => new Date(t + 9 * 3600e3).toISOString().slice(0, 19) + "+09:00";
 const BEFORE = kst(Date.now() + 7 * 86400e3), AFTER = kst(Date.now() - 86400e3);
 function server(name, w, pg, extra) {
   const kv = new Map(), md = new Map();
+  kv.set("config:support", SELLER_SET);   // without the seller's details nothing is for sale
   const LICENSES = {
     get: async k => kv.get(k) ?? null,
     getWithMetadata: async k => ({ value: kv.get(k) ?? null, metadata: md.get(k) ?? null }),
@@ -400,7 +403,14 @@ const notice = /<div class="notice"><p>(.*?)<\/p><\/div>\n/;
 const NOTICE_CSS = ".notice{background:var(--card);border:1px solid var(--accent);border-radius:12px;padding:12px 16px;margin:18px 0}\n";
 // the pre-registration notice (test_preorder.mjs checks its words): a box under the date and a section at the end
 const PRE_BOX = /<div class="prenote" id="preorder-note"><p>.*?<\/p><\/div>\n(?=<nav class="toc")/, PRE_SECTION = /<section id="preorder">\n[\s\S]*?<\/section>\n(?=<\/main>)/;
-const noPre = r => {
+// and the box about how long paid orders are kept (test_retention.mjs checks its words), on that page for as long as it is shown
+const KEEP_BOX = /<div class="keepnote" id="order-keep"><p>.*?<\/p><\/div>\n/;
+const noKeep = r => {
+  ok(r.text.includes(PRIVACY_KEEP_CSS) && KEEP_BOX.test(r.text), "the order retention notice is there");
+  return { text: r.text.replace(PRIVACY_KEEP_CSS, "").replace(KEEP_BOX, "") };
+};
+const noPre = r0 => {
+  const r = noKeep(r0);
   ok(r.text.includes(PRIVACY_PRE_CSS) && PRE_BOX.test(r.text) && PRE_SECTION.test(r.text), "the pre-registration notice is there");
   return { text: r.text.replace(PRIVACY_PRE_CSS, "").replace(PRE_BOX, "").replace(PRE_SECTION, "") };
 };

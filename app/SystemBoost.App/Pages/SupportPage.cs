@@ -700,8 +700,8 @@ public sealed class SupportPage : UserControl
         var card = new StackPanel { Spacing = 8 };
         if (_rfTyped != null)
         {   // a typed key may be someone else's: the subscription page (billing details, cancelling) opens only for
-            // this PC's own key, and a typed key's buyer uses the link in the payment e-mail
-            card.Children.Add(Ui.Text("카드 구독 키예요. 환불이 정해지면 판매자가 카드 결제로 돌려줘요. 다음 결제가 되지 않게 하려면 결제 메일에 있는 구독 관리 링크에서 구독을 해지해 주세요.", "label", wrap: true));
+            // this PC's own key, and a typed key's buyer uses the subscription page named at the payment
+            card.Children.Add(Ui.Text("카드 구독 키예요. 환불이 정해지면 판매자가 카드 결제로 돌려줘요. 다음 결제가 되지 않게 하려면 결제할 때 안내한 구독 관리 페이지에서 구독을 해지해 주세요.", "label", wrap: true));
         }
         else
         {
@@ -718,7 +718,7 @@ public sealed class SupportPage : UserControl
     {
         var p = new StackPanel { Spacing = 6 };
         p.Children.Add(Ui.Text("사용권 계약에서 옮겨 온 내용이에요.", "muted"));
-        p.Children.Add(Ui.Text("제2항과 제5항은 2027년 1월 1일부터 시행하는 문구예요. 그 전에는 이전 문구가 적용돼요.", "muted", wrap: true));
+        p.Children.Add(Ui.Text("바뀐 문구예요. 시행일은 계약 맨 위에 있고, 제1항과 제2항은 시행일 전에 산 키에도 그대로 적용돼요.", "muted", wrap: true));
         try
         {
             var lines = Eula.Lines();
@@ -752,16 +752,8 @@ public sealed class SupportPage : UserControl
             var (url, error) = await Support.SubscriptionPortalAsync();
             b.IsEnabled = true;
             if (url == null) { msg.Text = error ?? ""; return; }
-            try
-            {
-                if (TopLevel.GetTopLevel(this) is { } top && await top.Launcher.LaunchUriAsync(new Uri(url)))
-                {
-                    msg.Text = "브라우저에서 구독 관리 페이지를 열었어요.";
-                    return;
-                }
-            }
-            catch (Exception) { }
-            msg.Text = "브라우저를 열지 못했어요. 결제 메일의 구독 관리 링크를 써 주세요.";
+            if (await Ui.OpenUrl(this, url)) { msg.Text = "브라우저에서 구독 관리 페이지를 열었어요."; return; }
+            msg.Text = "브라우저를 열지 못했어요. 결제할 때 안내한 구독 관리 페이지를 써 주세요.";
         };
         return b;
     }

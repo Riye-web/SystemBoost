@@ -1,0 +1,138 @@
+@echo off
+rem SystemBoost: stop v{{BAD_VERSION}}. Made by build\windows\new_release_cmd.ps1 -Kind rollback from templates\rollback.cmd.template; do not edit by hand.
+rem cmd.exe only starts the PowerShell part below the marker line: it loses its place in lines with Korean text after a
+rem goto or call (chcp 65001), so nothing above that line has any.
+setlocal
+chcp 65001 >nul
+set GITHUB_TOKEN=
+set GH_TOKEN=
+set "SB_CMD=%~f0"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$t = [IO.File]::ReadAllText($env:SB_CMD, [Text.Encoding]::UTF8); & ([scriptblock]::Create($t.Substring($t.IndexOf('#PS' + 'START'))))"
+set SB_EXIT=%errorlevel%
+echo.
+pause
+exit /b %SB_EXIT%
+
+#PSSTART
+# ---------------------------------------------------------------------------------------------------------------
+# Hides a released version (GitHub release -> draft) and marks the previous one as the latest again, in the repository
+# and, when it is there, in the release-only repository the apps ask first. Never deletes a release or a tag (deltas and
+# the download history need them). Option 2 undoes it. No last day: an emergency file must
+# work whenever the emergency comes. "Could not tell" stops.
+# Rehearsed against a pretend GitHub by build\windows\rehearse_rollback.mjs.
+# ---------------------------------------------------------------------------------------------------------------
+$ErrorActionPreference = "Continue"   # gh writes to stderr; its exit codes decide
+[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
+$BAD = 'v{{BAD_VERSION}}'; $GOOD = 'v{{GOOD_VERSION}}'; $SWITCHES = '{{SWITCHES}}'
+$GH_REPO = 'Riye-web/SystemBoost'; $REL_REPO = 'Riye-web/SystemBoost-releases'
+try { $Host.UI.RawUI.WindowTitle = "SystemBoost $BAD 배포 멈추기 ($GOOD 로 되돌리기)" } catch { }
+
+function Stop-Here([string]$text) { Write-Host ""; Write-Host $text; exit 1 }
+$SEND = " 이 창을 캡처해서 보내 주세요. 릴리스는 지우지 않았어요. 이 파일을 다시 더블클릭해서 이어서 할 수 있어요."
+# The question goes out first, on its own line: what choice itself writes only shows once a key was pressed.
+function Read-Yes([string]$question) { Write-Host "$question [Y,N]?"; & choice /c YN /n | Out-Host; return $LASTEXITCODE -eq 1 }
+# "published", "prerelease", "draft" or "missing"; anything gh could not answer stops here
+function Get-State([string]$tag, [string]$repo) {
+  $o = (& gh release view $tag --repo $repo --json isDraft,isPrerelease 2>&1 | Out-String)
+  if ($LASTEXITCODE -ne 0) {
+    if ($o -match 'release not found') { return "missing" }
+    Stop-Here "GitHub에서 $tag 의 상태를 확인하지 못했어요(인터넷 연결, 로그인). 확인하지 못한 것은 건드리지 않았어요. 잠시 뒤 다시 해 주세요."
+  }
+  if ($o -match '"isDraft"\s*:\s*true') { return "draft" }
+  if ($o -match '"isPrerelease"\s*:\s*true') { return "prerelease" }
+  if ($o -notmatch '"isDraft"\s*:\s*false') { Stop-Here "GitHub의 답을 읽지 못했어요($tag). 아무것도 바꾸지 않았어요." }
+  return "published"
+}
+# Publishing is only for a release the owner's PC has signed (tools\signing\sign_release.mjs): the apps refuse any other.
+function Test-Signed([string]$tag, [string]$repo) {
+  $o = (& gh release view $tag --repo $repo --json assets 2>&1 | Out-String)
+  if ($LASTEXITCODE -ne 0 -or $o -notmatch '"assets"') { Stop-Here "GitHub에서 $tag 의 파일을 확인하지 못했어요(인터넷 연결). 확인하지 못한 것은 건드리지 않았어요. 잠시 뒤 다시 해 주세요." }
+  return $o.Contains('"SystemBoost-{{BAD_VERSION}}-update.json"')
+}
+function Edit-Release([string]$tag, [string]$repo, [string[]]$a) {
+  & gh release edit $tag --repo $repo @a 2>&1 | Out-Null
+  if ($LASTEXITCODE -ne 0) { Stop-Here ("GitHub에서 $tag 을(를) 바꾸지 못했어요($repo)." + $SEND) }
+}
+function Assert-Latest([string]$tag, [string]$repo) {
+  $l = "$(& gh api "repos/$repo/releases/latest" --jq .tag_name 2>$null)".Trim()
+  if ($l -ne $tag) { Stop-Here ("바꿨지만 GitHub의 최신 릴리스가 $tag 이(가) 아니라 '$l' 이에요($repo)." + $SEND) }
+}
+
+if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { Stop-Here "GitHub CLI(gh)가 없어요. 아무것도 바꾸지 않았어요." }
+& gh auth status 2>&1 | Out-Null
+if ($LASTEXITCODE -ne 0) { Stop-Here "GitHub 로그인이 필요해요: 명령 창에서 gh auth login. 아무것도 바꾸지 않았어요." }
+
+Write-Host "SystemBoost $BAD 에 문제가 있을 때 쓰는 파일이에요."
+Write-Host ""
+Write-Host "  1. $BAD 배포 멈추기: $BAD 릴리스를 초안으로 숨기고 $GOOD 을(를) 다시 최신으로 표시해요."
+Write-Host "     - 아직 업데이트하지 않은 앱은 $BAD 을(를) 받지 않아요. 다운로드 페이지는 $GOOD 을(를) 내려줘요."
+Write-Host "     - 릴리스와 태그는 지우지 않아요. 2번으로 언제든 되돌릴 수 있어요."
+Write-Host "  2. 1번 취소: $BAD 을(를) 다시 공개하고 최신으로 표시해요."
+Write-Host "  3. 닫기"
+Write-Host "고르세요 [1,2,3]?"
+& choice /c 123 /n | Out-Host
+$pick = $LASTEXITCODE
+if ($pick -eq 3) { Write-Host "닫았어요. 바꾸지 않았어요."; exit 0 }
+if ($pick -notin 1, 2) { Stop-Here "고른 번호를 읽지 못했어요. 바꾸지 않았어요." }
+
+# both repositories are looked at before anything is changed
+$repos = @($GH_REPO)
+$o = (& gh repo view $REL_REPO --json name 2>&1 | Out-String)
+if ($LASTEXITCODE -eq 0) { $repos += $REL_REPO }
+elseif ($o -notmatch 'Could not resolve to a Repository') { Stop-Here "GitHub에서 $REL_REPO 저장소를 확인하지 못했어요(인터넷 연결). 아무것도 바꾸지 않았어요. 잠시 뒤 다시 해 주세요." }
+$state = @{}
+foreach ($r in $repos) { $state[$r] = @{ bad = (Get-State $BAD $r); good = (Get-State $GOOD $r) } }
+if ($state[$GH_REPO].bad -eq "missing") { Stop-Here "$BAD 릴리스를 찾지 못했어요. 아무것도 바꾸지 않았어요." }
+
+if ($pick -eq 1) {
+  foreach ($r in $repos) {
+    if ($state[$r].bad -eq "missing") { continue }
+    # the release-only repository may never have had the good version: the bad one is hidden there all the same
+    if ($r -ne $GH_REPO -and $state[$r].good -eq "missing") { continue }
+    if ($state[$r].good -ne "published") { Stop-Here "$GOOD 이(가) 공개된 정식 릴리스가 아니에요($($state[$r].good), $r). 아무것도 바꾸지 않았어요." }
+  }
+  if ($state[$GH_REPO].bad -eq "draft") { Write-Host "$BAD 은(는) 이미 숨겨져 있어요. 남은 것만 해요." }
+  if (-not (Read-Yes "$BAD 을(를) 숨기고 $GOOD 을(를) 최신으로 표시할까요")) { Stop-Here "바꾸지 않았어요." }
+  foreach ($r in $repos) {
+    if ($state[$r].bad -eq "missing") { continue }
+    if ($state[$r].bad -ne "draft") { Edit-Release $BAD $r @("--draft=true") }
+    if ($state[$r].good -eq "missing") {
+      $l = "$(& gh api "repos/$r/releases/latest" --jq .tag_name 2>$null)".Trim()
+      if ($l -eq $BAD) { Stop-Here ("숨겼지만 GitHub의 최신 릴리스가 아직 $BAD 이에요($r)." + $SEND) }
+      Write-Host "$r 에는 $GOOD 이(가) 없어서 그곳에서는 $BAD 만 숨겼어요."
+      continue
+    }
+    Edit-Release $GOOD $r @("--latest")
+    Assert-Latest $GOOD $r
+  }
+  Write-Host ""
+  Write-Host "$BAD 배포를 멈췄어요. 지금 최신은 $GOOD 이에요."
+  Write-Host ""
+  Write-Host "이미 $BAD (으)로 업데이트한 PC는 저절로 돌아가지 않아요. 할 수 있는 일:"
+  Write-Host "  - 고친 버전을 $BAD 보다 높은 번호로 출시하기(권장, 문서의 '긴급 수정')."
+  Write-Host "  - 앱이 아예 안 켜지는 PC: 10분 안에 3번 연속 실패하고, 앱에 직전 버전 기록이 있을 때만 되돌릴지 스스로 물어요."
+  Write-Host "    묻지 않는 PC에서는 다운로드 페이지에서 $GOOD 을(를) 받아 다시 설치해야 해요(설정과 키는 남아요)."
+  if ($SWITCHES -eq 'no') {
+    Write-Host "  - $BAD 에는 원격 기능 스위치의 공개 키가 없어서, 관리자 화면에서 기능을 끌 수 없어요."
+  } else {
+    if ($SWITCHES -ne 'yes') { Write-Host "  - 아래 방법은 $BAD 앱에 원격 기능 스위치의 공개 키가 들어 있을 때만 돼요." }
+    Write-Host "  - 앱이 켜지는 PC: 아래 규칙을 끝나는 날과 함께 서명해서 관리자 화면 '기능 스위치'에 올리면, 앱이 다음 확인 때(하루 안에)"
+    Write-Host "    기능을 끄고, 되돌아갈 버전 파일이 PC에 있으면 설정 화면에서 되돌리기를 권해요."
+    Write-Host '    {"feature":"app","from":"{{BAD_VERSION}}","to":"{{BAD_VERSION}}","rollbackTo":"{{GOOD_VERSION}}"}'
+  }
+  Write-Host "  - 되돌아간 PC는 자동 업데이트가 꺼질 수 있어요. 고친 버전을 내면 설정에서 다시 켜 달라고 함께 알리세요."
+  Write-Host "  - 고객센터 공지와 디스코드에 짧게 알리기."
+  exit 0
+}
+foreach ($r in $repos) {
+  if ($state[$r].bad -ne "missing" -and -not (Test-Signed $BAD $r)) { Stop-Here "$BAD 릴리스에 판매자 서명이 없어요($r). 서명이 없는 버전은 앱이 받지 않아요. 공개하지 않았어요. 출시 파일을 다시 더블클릭하면 확인하고 서명한 뒤에 공개해요." }
+}
+if (-not (Read-Yes "$BAD 을(를) 다시 공개하고 최신으로 표시할까요")) { Stop-Here "바꾸지 않았어요." }
+foreach ($r in $repos) {
+  if ($state[$r].bad -eq "missing") { continue }
+  Edit-Release $BAD $r @("--draft=false", "--latest")
+  Assert-Latest $BAD $r
+}
+Write-Host ""
+Write-Host "$BAD 을(를) 다시 공개했어요. 지금 최신은 $BAD 이에요."
+exit 0

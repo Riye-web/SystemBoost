@@ -44,7 +44,8 @@ internal static class Program
             ("backup codes", BackupCodes), ("authenticator codes", TotpCodes), ("email", Emails), ("new passwords", Passwords),
             ("device", Device), ("small helpers", Helpers), ("error words", ErrorWords), ("replies", Replies),
             ("QR building blocks", QrBlocks), ("QR against python-qrcode", QrSweep), ("QR otpauth address", QrUri),
-            ("seller details", SellerDetails),
+            ("seller details", SellerDetails), ("subscription status", PayStatusParse), ("stopped key", StoppedKey), ("sales state", SalesStates),
+            ("licence keys", LicenceKeys), ("web links", WebLinks), ("desktop shortcut", Shortcut), ("purchase terms", Purchase),
         };
         foreach (var (name, run) in groups)
         {
@@ -382,6 +383,192 @@ internal static class Program
         Check(!System.IO.File.Exists(System.IO.Path.Combine(app, "Pages", "LanguageBar.cs")), "no language picker");
         var eula = System.IO.File.ReadAllText(System.IO.Path.Combine(app, "Services", "Eula.cs"));
         Check(eula.Contains("\"avares://SystemBoost/Assets/eula.txt\"") && !eula.Contains(".en"), "the agreement window reads eula.txt only");
+    }
+
+    // ------------------------------------------------------------ SalesState (GET /status)
+    private static void SalesStates()
+    {
+        // as server/license-worker answers (test_sales_state.mjs): pro yearly by a payment link, pro monthly by card subscription
+        static string Status(string code, string products, string methods = """{"card":["monthly"],"manual":["yearly","yearly_x5"]}""", string note = "") =>
+            """{"sales":"live","methods":METHODS,"state":{"code":"CODE","label":"x","free":true,NOTE"products":{PRODUCTS}}}"""
+                .Replace("METHODS", methods).Replace("CODE", code).Replace("NOTE", note).Replace("PRODUCTS", "\"" + products);   // a raw string cannot start with a quote
+        const string open = """"yearly":{"name":"n","code":"manual","label":"l","methods":["manual"],"buy":true},"yearly_x5":{"code":"manual","methods":["manual"],"buy":true},"monthly":{"code":"subscription","methods":["subscription"],"buy":true},"ultra_yearly":{"code":"paused","methods":[],"buy":false}"""";
+        var s = SalesState.Parse(J(Status("subscription", open)));
+        Check(s.Known && s.AnyOpen && s.Label == "정기구독 가능", "selling");
+        Same("yearly,yearly_x5", string.Join(",", s.Manual.OrderBy(x => x)), "by payment link, as in 0.8.22");
+        Same("monthly", string.Join(",", s.Card), "by card");
+        Same("신규 판매 일시 중단", s.ClosedButton("ultra_yearly"), "a plan paused alone");
+        Same("결제 준비 중", s.ClosedButton("biz_yearly"), "a plan never opened");
+        foreach (var (code, label, button) in new[] { ("preparing", "판매 준비 중", "결제 준비 중"), ("free", "무료 다운로드 가능", "결제 준비 중"), ("paused", "신규 판매 일시 중단", "신규 판매 일시 중단"), ("maintenance", "점검 중", "점검 중") })
+        {
+            s = SalesState.Parse(J(Status(code, open)));
+            Check(s.Known && !s.AnyOpen, code + ": nothing open, whatever the products say");
+            Same(label, s.Label, code); Same(button, s.ClosedButton("yearly"), code + " button");
+            Check(s.ClosedText().StartsWith(label), code + " text");
+        }
+        Same("12월 20일에 다시 열어요", SalesState.Parse(J(Status("paused", open, note: "\"note\":\" 12월 20일에 다시 열어요 \","))).Note, "the seller's note");
+        // nothing is assumed
+        foreach (var (json, what) in new[]
+        {
+            ("""{"sales":"live","methods":{"card":["monthly"],"manual":["yearly"]}}""", "an older server without state"), ("{}", "empty"), ("null", "null"), ("[]", "a list"),
+            (Status("flash_sale", open), "a state this version does not know"), ("""{"methods":{"manual":["yearly"]},"state":{"code":"manual"}}""", "no products"),
+            ("""{"methods":{"manual":["yearly"]},"state":"manual"}""", "state is not an object"), ("""{"methods":{"manual":["yearly"]},"state":{"code":7,"products":{}}}""", "code is not text"),
+        })
+        {
+            s = SalesState.Parse(J(json));
+            Check(!s.Known && !s.AnyOpen, what + ": unknown, nothing open");
+            Same("판매 상태를 확인하지 못했어요", s.Label, what); Same("판매 상태 확인 못 함", s.ClosedButton("yearly"), what + " button");
+        }
+        s = SalesState.Parse(J(Status("card", """"yearly":{"code":"card","methods":["card"],"buy":true},"monthly":{"code":"subscription","methods":["subscription"],"buy":true}"""", """{"card":[],"manual":[]}""")));
+        Check(s.Known && !s.AnyOpen, "only a payment company sells it: /order does not take it, so the app does not offer it");
+        Check(s.Label == "지금은 앱에서 살 수 없어요" && s.ClosedText().StartsWith(s.Label), "and it does not say it can be bought: " + s.ClosedText());
+        s = SalesState.Parse(J(Status("manual", """"yearly":{"methods":["manual"],"buy":"true"},"monthly":{"methods":"manual","buy":true},"ultra_yearly":7""""))) ;
+        Check(!s.AnyOpen, "buy must be true, methods a list");
+        Check(!SalesState.Unknown.AnyOpen && !SalesState.Unknown.Known, "before the first answer");
+        s = SalesState.Parse(J(Status("card", """"yearly":{"code":"card","methods":["card","manual"],"buy":true}"""", """{"card":[],"manual":["yearly"]}""")));
+        Check(s.Manual.Contains("yearly") && s.Label == "수동 결제 가능", "named after what the app sells, not the payment company: " + s.Label);
+        // an older server answers without "state": the connection works, so it is not blamed
+        var old = SalesState.Parse(J("""{"sales":"live","methods":{"card":[],"manual":["yearly"]}}"""));
+        Check(old.Answered && !old.AnyOpen && !old.ClosedText().Contains("인터넷") && old.ClosedText().Contains("지금은 팔지 않아요"), old.ClosedText());
+        Check(!SalesState.Unknown.Answered && SalesState.Unknown.ClosedText().Contains("인터넷 연결을 확인"), SalesState.Unknown.ClosedText());
+        var page = System.IO.File.ReadAllText(System.IO.Path.Combine(FindApp()!, "Pages", "PremiumPage.cs"));
+        Check(page.Contains("_sales = SalesState.Unknown;") && !page.Contains("GetShopStatusAsync") && page.Contains("_buyBtn.IsEnabled = open;"), "the plan page starts closed and reads this state");
+    }
+
+    // ------------------------------------------------------------ LicenseKey (a key pair made here, thrown away after)
+    private static void LicenceKeys()
+    {
+        static string B64(byte[] b) => Convert.ToBase64String(b).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        using var shop = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+        using var other = System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256);
+        var pub = Convert.ToBase64String(shop.ExportSubjectPublicKeyInfo());
+        var now = new DateTime(2026, 12, 11, 0, 0, 0, DateTimeKind.Utc);
+        string Key(string payload, System.Security.Cryptography.ECDsa? by = null)
+        {
+            var p = System.Text.Encoding.UTF8.GetBytes(payload);
+            return B64(p) + "." + B64((by ?? shop).SignData(p, System.Security.Cryptography.HashAlgorithmName.SHA256));
+        }
+        const string pro = """{"plan":"premium","email":"a@b.c","issued":"2026-12-01T00:00:00Z","expires":"2027-12-01T00:00:00Z"}""";
+        var good = Key(pro);
+        var i = LicenseKey.Verify(good, pub, now, out var error);
+        Check(i is { Plan: "premium", Email: "a@b.c", Sub: null } && error == "" && i.Expires == new DateTime(2027, 12, 1, 0, 0, 0, DateTimeKind.Utc) && i.Issued == new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc), "a valid key");
+
+        void No(string key, string what, bool allowExpired = false) =>
+            Check(LicenseKey.Verify(key, pub, now, out var e, allowExpired) == null && e.Length > 0, "refused: " + what);
+        No(Key(pro, other), "signed by someone else");
+        var parts = good.Split('.');
+        No(B64(System.Text.Encoding.UTF8.GetBytes(pro.Replace("premium", "ultra"))) + "." + parts[1], "the plan altered to ultra");
+        No(B64(System.Text.Encoding.UTF8.GetBytes(pro.Replace("2027", "2099"))) + "." + parts[1], "the end date altered", allowExpired: true);
+        var sig = LicenseKey.B64Url(parts[1]); sig[40] ^= 1;
+        No(parts[0] + "." + B64(sig), "the signature altered");
+        foreach (var junk in new[] { "", ".", "a.b", "a.b.c", parts[0], parts[0] + ".", "%%%.%%%" }) No(junk, $"[{junk}]");
+        Check(LicenseKey.Verify(good, "", now, out _) == null, "no public key: no key is believed");
+
+        var ended = Key(pro.Replace("2027-12-01", "2026-12-10"));
+        No(ended, "run out");
+        Check(LicenseKey.Verify(ended, pub, now, out _, allowExpired: true) is { Plan: "premium" }, "a key that ran out can still be read when asked for");
+        Check(LicenseKey.Verify(ended, pub, now.AddDays(-2), out _) != null, "the day before it was good");
+
+        // the plan in the key is the plan that opens: a lower key does not open a higher plan's features
+        PlanTier Tier(string plan) => PlanRules.OfKeyPlan(LicenseKey.Verify(Key(pro.Replace("premium", plan)), pub, now, out _)!.Plan);
+        Check(Tier("premium") == PlanTier.Pro && Tier("ultra") == PlanTier.Ultra && Tier("biz") == PlanTier.Biz, "plans");
+        Check(!PlanRules.Allowed(PremiumFeature.UltraMultiplier, Tier("premium")) && !PlanRules.Allowed(PremiumFeature.WorkMode, Tier("ultra")), "a wrong plan opens nothing above it");
+        Check(Tier("Ultra") == PlanTier.Pro && Tier("enterprise") == PlanTier.Pro, "a plan this version does not know is the lowest paid one, never a higher one");
+
+        Check(LicenseKey.Revoked(J("""{"revoked":true}""")), "revoked");
+        foreach (var a in new[] { """{"revoked":false}""", """{"revoked":"true"}""", """{"revoked":1}""", "{}", "[]", "null", "true", """{"error":"revoked"}""" })
+            Check(!LicenseKey.Revoked(J(a)), "not a revocation: " + a);
+    }
+
+    // ------------------------------------------------------------ WebLink
+    private static void WebLinks()
+    {
+        Same("https://pay.example/x?order=SB-1", WebLink.Https(" https://pay.example/x?order=SB-1 ")?.AbsoluteUri, "https opens");
+        foreach (var bad in new[] { null, "", "http://pay.example/", "file:///C:/Windows/System32/calc.exe", @"C:\Windows\System32\calc.exe", @"\\evil\share\a.exe",
+                                    "ms-settings:", "javascript:alert(1)", "steam://run/1", "//pay.example/", "/order", "https:", "https://", "https://pay.example@evil.example/" })
+            Check(WebLink.Https(bad) == null, "refused: " + bad);
+        // every address goes through Ui.OpenUrl; the one exception is a fixed address
+        var app = FindApp()!;
+        foreach (var f in System.IO.Directory.EnumerateFiles(System.IO.Path.Combine(app, "Pages"), "*.cs"))
+        {
+            var text = System.IO.File.ReadAllText(f);
+            int direct = text.Split("LaunchUriAsync(").Length - 1, fixedOnes = text.Split("LaunchUriAsync(new Uri(\"https://").Length - 1;
+            if (System.IO.Path.GetFileName(f) != "Ui.cs") Check(direct == fixedOnes, System.IO.Path.GetFileName(f) + ": opens addresses through Ui.OpenUrl only");
+            else Check(direct == 1 && text.Contains("WebLink.Https(url) is not { } address"), "Ui.OpenUrl checks first");
+        }
+    }
+
+    // ------------------------------------------------------------ ShortcutTarget
+    private static void Shortcut()
+    {
+        const string portable = @"D:\SB\current\SystemBoost.exe", installed = @"C:\Users\u\AppData\Local\SystemBoost\current\SystemBoost.exe";
+        Check(ShortcutTarget.IsThisCopy(portable, portable) && ShortcutTarget.IsThisCopy(@"d:\sb\CURRENT\..\current\systemboost.exe", portable), "this copy");
+        Check(ShortcutTarget.IsThisCopy(@"D:\SB\SystemBoost.exe", portable), "the starter next to current is this copy too");
+        Check(!ShortcutTarget.IsThisCopy(installed, portable) && !ShortcutTarget.IsThisCopy(portable, installed), "another copy is not");
+        Check(!ShortcutTarget.IsThisCopy(@"D:\SystemBoost.exe", @"D:\SB\SystemBoost.exe"), "a folder above is not, outside current");
+        Check(!ShortcutTarget.IsThisCopy("", portable) && !ShortcutTarget.IsThisCopy(null, portable) && !ShortcutTarget.IsThisCopy(portable, null), "unknown is not ours");
+        var src = System.IO.File.ReadAllText(System.IO.Path.Combine(FindApp()!, "Services", "DesktopShortcut.cs"));
+        int remove = src.IndexOf("string? Remove()"), check = src.IndexOf("if (!Ours)", remove), delete = src.IndexOf("File.Delete(LinkPath)");
+        Check(remove > 0 && check > remove && delete > check, "whose it is is asked before it is deleted");
+    }
+
+    // ------------------------------------------------------------ PurchaseTerms
+    private static void Purchase()
+    {
+        var before = string.Join("\n", PurchaseTerms.BeforePaying(7));
+        foreach (var w in new[] { "7일 안에", "이미 썼더라도", "모두 돌려드려요", "3영업일", "30일 안에 요청", "법이 정한 권리", "1372", "미성년자" }) Check(before.Contains(w), "before paying: " + w);
+        Check(PurchaseTerms.Withdraw(3).Contains("7일") && PurchaseTerms.Withdraw(14).Contains("14일"), "never shorter than the law");
+        var at = new DateTime(2026, 12, 20, 3, 0, 0, DateTimeKind.Utc);
+        var facts = new PurchaseFacts("프로", 1, "SB-ABCD-EFGH", "₩19,900 / 년", at, at.AddYears(1), false, "0123456789abcdef");
+        var paper = string.Join("\n", PurchaseTerms.Confirmation(facts, 7, true, "2026-12-10", "https://lic.example/help"));
+        var last = at.ToLocalTime().AddDays(7).ToString("yyyy-MM-dd");
+        foreach (var w in new[] { "SB-ABCD-EFGH", "₩19,900 / 년", "3영업일", "이미 썼더라도", "마지막 날: " + last, "0123456789abcdef", "1372" }) Check(paper.Contains(w), "confirmation: " + w);
+        var noAddress = string.Join("\n", PurchaseTerms.Confirmation(facts, 7, false, "v", "h"));
+        Check(!noAddress.Contains("마지막 날: ") && noAddress.Contains("주소를 알게 된 날부터 7일"), "no seller address: no last day");
+        var bare = string.Join("\n", PurchaseTerms.Confirmation(facts with { OrderCode = "", Price = "" }, 7, true, "v", "h"));
+        Check(bare.Split("기록이 없어요").Length == 3, "an unknown order code or price is said, not guessed");
+        // nothing in the app still says that using the key takes the right away
+        foreach (var f in System.IO.Directory.EnumerateFiles(FindApp()!, "*.*", System.IO.SearchOption.AllDirectories)
+                     .Where(f => (f.EndsWith(".cs") || f.EndsWith(".axaml")) && !f.Contains(System.IO.Path.DirectorySeparatorChar + "obj" + System.IO.Path.DirectorySeparatorChar)))
+            Check(!System.IO.File.ReadAllText(f).Contains("철회가 제한될 수"), System.IO.Path.GetFileName(f) + ": no 'using it may limit withdrawal'");
+        Check(new SupportSeller("상호", Address: "주소", Email: "a@b.c").EnoughToSell && new SupportSeller("상호", Address: "주소", Phone: "02").EnoughToSell, "enough to sell");
+        foreach (var s in new[] { new SupportSeller(), new SupportSeller("상호"), new SupportSeller("상호", Address: "주소"), new SupportSeller(" ", Address: "주소", Email: "a@b.c"), new SupportSeller("상호", Email: "a@b.c") })
+            Check(!s.EnoughToSell, "not enough to sell");
+    }
+
+    // ------------------------------------------------------------ KeyStopped (GET /check said revoked)
+    private static void StoppedKey()
+    {
+        foreach (var sub in new[] { false, true })
+        {
+            var m = KeyStopped.Message(sub);
+            foreach (var w in new[] { "판매자가", "중지했어요", "무료 플랜", "설정은 그대로", "공식 디스코드", "고객센터" }) Check(m.Contains(w), $"stopped key ({sub}) says: {w}");
+            foreach (var w in new[] { "환불", "공유", "위반", "부정", "도용", "차단" }) Check(!m.Contains(w), $"stopped key ({sub}) names no reason: {w}");
+            Check(m.Contains("카드 구독") == sub, "the card subscription line only for a subscription key");
+        }
+        // the words live in one place, and nowhere else in the app does a stopped key get a reason
+        var app = FindApp()!;
+        foreach (var f in System.IO.Directory.EnumerateFiles(app, "*.cs", System.IO.SearchOption.AllDirectories).Where(f => !f.Contains(System.IO.Path.DirectorySeparatorChar + "obj" + System.IO.Path.DirectorySeparatorChar)))
+            Check(!System.IO.File.ReadAllText(f).Contains("키 공유"), System.IO.Path.GetFileName(f) + ": no 'key sharing' wording");
+        Check(System.IO.File.ReadAllText(System.IO.Path.Combine(app, "Services", "License.cs")).Contains("KeyStopped.Message("), "License.cs uses it");
+    }
+
+    // ------------------------------------------------------------ PayStatus (POST /pay/subscription)
+    private static void PayStatusParse()
+    {
+        var a = PayStatus.Parse(J("""{"key":{"plan":"ultra","expires":"2027-01-13T00:00:00Z"},"manage":"https://lic.example/pay/manage","history":"https://lic.example/pay/manage#history","subscription":{"id":"9123456789012345678","provider":"toss","plan":"ultra_monthly","planName":"울트라 월간","amount":8900,"status":"active","periodEnd":"2027-01-10T00:00:00Z","cancelAt":"","next":{"date":"2027-01-10T00:00:00Z","amount":8900,"noticeFrom":"2027-01-03T00:00:00Z"},"canCancel":true}}"""));
+        Check(a != null, "an active subscription parses");
+        Same("울트라 월간", a!.PlanName, "plan name");
+        Same(8900L, a.NextAmount, "next amount");
+        Same(new DateTime(2027, 1, 10, 0, 0, 0, DateTimeKind.Utc), a.NextDate!.Value.ToUniversalTime(), "next date");
+        Check(a.CanCancel && a.ManageUrl == "https://lic.example/pay/manage", "cancel link");
+        Check(a.Lines()[1].Contains("8,900원"), "the next charge line shows the amount");
+        Check(PayStatus.Parse(J("""{"subscription":null,"key":{"plan":"premium"}}""")) == null, "no subscription: nothing shown");
+        Check(PayStatus.Parse(J("""{"error":"key"}""")) == null, "an error: nothing shown");
+        var p = PayStatus.Parse(J("""{"manage":"http://evil.example/","subscription":{"planName":"프로 월간","status":"past_due","next":{"date":"2027-01-11T00:00:00Z","amount":2900},"retry":{"fails":1,"next":"2027-01-11T00:00:00Z"},"canCancel":true}}"""))!;
+        Check(p.ManageUrl == "" && p.Fails == 1 && p.Lines().Any(l => l.Contains("1번")), "past due: the retry is shown; only https links are kept");
+        var c = PayStatus.Parse(J("""{"subscription":{"planName":"산업 연간","status":"cancelled","cancelAt":"2027-12-01T00:00:00Z","next":null,"canCancel":false}}"""))!;
+        Check(c.NextDate == null && !c.CanCancel && c.Lines().Any(l => l.Contains("더 결제되지 않아요")), "cancelled: no next charge");
     }
 
     private static string? FindApp()

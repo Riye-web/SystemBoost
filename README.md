@@ -12,13 +12,14 @@
 ## 구성
 
 ```
-app/SystemBoost.App/        앱 화면 (Avalonia, .NET 8)
+app/SystemBoost.App/        앱 화면 (Avalonia, .NET 10)
   Pages/                    프레임 생성(동작), 대시보드, 부스트, 벤치마크, 백업, 설정
   Services/FrameGenEngine   OS에 맞는 엔진 실행 + JSON 통신
   Services/BoostCatalog     부스트 기능 목록 + IBoostBackend
   Services/WindowsBoostBackend  Windows 부스트 구현 (백업·적용·되돌리기·게임 감시)
   Services/BoostHelper      관리자 도우미 실행 + 파이프 통신
-native/framegen/            Windows 엔진 (C++ / D3D11)  - README_FRAMEGEN.md 참고
+native/sbfe2/               Windows 엔진 sb_framegen.exe (C++ / D3D11, SB Frame Engine 2.0). build/windows/sync_engine2.ps1로 들여옴
+native/framegen/            0.8.x까지의 Windows 엔진. 빌드·출시하지 않음 (셰이더는 맥 엔진의 원본으로 남김)
 native/framegen-mac/        macOS 엔진 (Swift / Metal / ScreenCaptureKit) - 출시하지 않음
 native/helper/              관리자 도우미 sb_helper.exe (C++, 명령 허용 목록)
 tools/gen_metal.sh          HLSL -> Metal 셰이더 생성 (맥 엔진용, 출시하지 않음)
@@ -47,7 +48,19 @@ site/download.html          옛 다운로드 페이지 (실제 사이트는 gh-p
 
 1. `app/SystemBoost.App/SystemBoost.App.csproj`의 `<Version>`을 올리고 `RELEASE_NOTES.md`에 바뀐 점을 적습니다.
 2. 커밋하고 태그를 올립니다: `git tag v0.7.0 && git push origin main v0.7.0`
-3. 끝. GitHub Actions가 빌드 → Velopack으로 포장(이전 버전과 바뀐 부분만 담은 델타 포함) → 릴리스 게시까지 합니다.
+3. GitHub Actions가 빌드 → Velopack으로 포장(이전 버전과 바뀐 부분만 담은 델타 포함) → **비공개 초안** 릴리스까지 만듭니다. 초안은 앱과 방문자에게 보이지 않습니다.
+4. 판매자 PC에서 `node tools/signing/sign_release.mjs --version 0.9.1`을 실행합니다(출시 .cmd가 알아서 합니다). 파일을 받아 `SHA256SUMS.txt`, 업데이트 목록,
+   패키지 안의 버전과 공개 열쇠를 확인하고, 서명한 목록(`SystemBoost-<버전>-update.json`)을 올린 뒤 릴리스를 공개합니다.
+
+### 업데이트 서명
+
+- 앱은 서명한 목록이 없거나, 서명이 맞지 않거나, 다른 버전·채널의 것이거나, 지금 버전이나 허용한 가장 낮은 버전보다 낮은 업데이트를 받지 않습니다
+  (`Services/Update/Pure/UpdateManifest.cs`). 서명이 아직 없으면 기다렸다가 다음 확인 때 받습니다.
+- 이전 버전으로 되돌리기는 사용자가 고를 때만 됩니다. 이 PC가 보관한 패키지, 서명한 이전 버전, 서명을 쓰기 전에 출시한 판(앱에 SHA-256을 적어 둠)만 됩니다.
+- 열쇠는 `node tools/signing/owner_keys.mjs`로 만들고 되살리고 바꿉니다. 게임 호환성 목록, 기능 스위치, 업데이트의 열쇠 3개와 예비 업데이트 열쇠 1개입니다.
+  개인 열쇠는 저장소와 CI에 없습니다. 공개 열쇠는 앱과 서버 설정에 들어가고, 한쪽만 바뀌면 `test_sign_keys.mjs`가 실패합니다. 열쇠가 없는 릴리스 태그도 실패합니다.
+- 시험: `SB_UPDATE_FEED` 폴더에는 `sign_release.mjs --version <버전> --folder <폴더>`로 서명합니다.
+- 이 서명은 앱이 스스로 확인하는 것이라 **Windows SmartScreen 경고를 없애지 않습니다.** 그것은 코드 서명 인증서(Authenticode)가 하는 일이고 아래 '서명'에 따로 있습니다.
 
 사용자 쪽에서는 (`Services/Updater.cs`)
 - 앱이 켜지고 15초 뒤, 그다음 6시간마다 새 버전을 확인하고 백그라운드에서 받아 둡니다.
@@ -63,7 +76,7 @@ site/download.html          옛 다운로드 페이지 (실제 사이트는 gh-p
 ## 빌드
 
 - **자동 (권장)**: GitHub에 올리면 `.github/workflows/build.yml`이 테스트 → Windows 빌드를 돌리고 결과 파일을 Actions 아티팩트로 남깁니다. `v0.6.0` 태그를 붙이면 릴리스와 자동 업데이트까지 배포됩니다(위).
-- **Windows 수동**: `dotnet tool install -g vpk --version 0.0.1298` 후 `powershell -ExecutionPolicy Bypass -File build\windows\build.ps1`
+- **Windows 수동**: global.json에 적힌 .NET 10 SDK, `dotnet tool install -g vpk --version 0.0.1298 --allow-roll-forward` 후 `powershell -ExecutionPolicy Bypass -File build\windows\build.ps1`
 - **macOS 수동**(출시하지 않음): `build/macos/build.sh`
 
 서명: Windows는 `SIGN_CERT_THUMBPRINT`, macOS는 `SIGN_IDENTITY` + `INSTALL_IDENTITY` + `NOTARY_PROFILE` 환경 변수(CI에서는 저장소 Secrets `MAC_SIGN_IDENTITY` 등)를 넣으면 서명·공증까지 합니다. 서명하지 않으면 Windows SmartScreen, macOS Gatekeeper 경고가 뜹니다.
@@ -72,20 +85,24 @@ site/download.html          옛 다운로드 페이지 (실제 사이트는 gh-p
 
 | 부분 | 상태 |
 |---|---|
-| 프레임 생성 알고리즘 + 셰이더 | 참조 구현으로 측정, 실제 셰이더 실행 결과와 일치 확인. **실제 게임에서 원래 화면보다 나은지는 아직 확인하지 못함** |
-| Windows 엔진 (C++) | mingw로 경고 없이 빌드됨. MSVC·실제 PC 실행은 아직 |
+| Windows 엔진 (`native/sbfe2`) | MSVC로 빌드. 자체 시험(GPU 없이), 소프트웨어 렌더러로 전체 경로 시험, 출력 줄을 앱의 해석 코드로 읽는 시험 통과. **실제 게임에서는 아직 확인하지 못함** |
 | macOS 엔진 (Swift) | 동작. GitHub macOS 14 가상 장비에서 설치·실행·프레임 생성을 확인 (`mac-smoke.yml`). **실제 Mac·실제 게임은 아직** |
 | 공통 화면 (Avalonia) | C# 문법 검사만 통과. **처음 빌드는 CI** (이 작업 환경은 NuGet이 막혀 있었음) |
 | Windows 게임 부스트 | 동작. 값이 바뀌고 되돌아가는 것은 재서 확인. **게임 FPS 효과는 아직 재지 않음**, 실제 게임·안티치트와 함께 쓴 시험도 없음 |
 | 관리자 도우미 | 새로 작성 (`native/helper`). `build.ps1`이 빌드해 앱 폴더에 넣음 |
 | GPU 오버클럭 / 전력 제한 | 동작(NVIDIA, NVIDIA가 공개한 NVML). 값 변경·유지·시간 초과·온도 초과·앱 종료·강제 종료 복구를 재서 확인. **실제 드라이버 오류로 복구되는 경로는 시험하지 못함** (오류 기록 조회만 확인) |
 | 게임별 자동 최적화 | 동작. 프레임 측정과 자동 적용은 시험 프로그램으로 확인. **실제 게임에서는 아직 재지 않음** |
+| 게임 호환성 보호 모드 (0.9.0 후보) | `Services/GameCompat`, 목록 `Assets/game-compat.json`. 프레임 생성 · 업스케일을 켤 때마다, 켜진 동안 2초마다 판단. 목록 · 탐지 · 판단은 테스트로 확인(`app/SystemBoost.GameCompat.Tests`). **실제 안티치트가 있는 게임에서는 시험하지 않음** |
+| 실제 게임 측정 · 테스트 장면 (0.9.0 후보) | `Services/Measure`, `tools/bench-scene`. 통계 · 파일 · 내보내기는 테스트로 확인. **실제 게임 측정과 매트릭스 전체 실행은 아직** |
+| 사용권 계약 판 관리 (0.9.0 후보) | `Assets/terms.json` 한 곳, 출시 게이트 `build/windows/check_terms_gate.ps1`. 개정안은 출시하는 날 날짜를 정함(지금은 pending) |
 | 단축키 | 아직 없음 (전역 단축키는 OS별 구현 필요) |
 | macOS 윈도우 게임 실행 | 작성만 함. Mac에서 설치·실행 확인 필요 |
 | macOS 게임 부스트 | 작성만 함. Mac에서 관리자 창·되돌리기 확인 필요 |
 
 ## Windows: 게임 부스트
-`Services/WindowsBoostBackend.cs`. v0.5 소스가 없어서 새로 작성했습니다. 게임에 주입하지 않고 게임 프로세스를 열지도 않습니다. 게임은 프로세스 이름으로만 알아봅니다('내 게임' 목록, 또는 프레임 생성 중인 게임).
+`Services/WindowsBoostBackend.cs`. v0.5 소스가 없어서 새로 작성했습니다. 게임에 주입하지 않고 게임 프로세스를 바꾸지 않습니다. 게임은 프로세스 이름으로 알아봅니다('내 게임' 목록, 또는 프레임 생성 중인 게임).
+
+게임 프로세스를 여는 곳(정확히): 프레임 생성 엔진(`native/sbfe2`)은 열지 않습니다. 앱은 조회 전용 권한(`PROCESS_QUERY_LIMITED_INFORMATION`, 작업 관리자가 쓰는 권한)으로만 잠깐 엽니다. 보호 모드와 자원 분배가 프로그램 파일의 위치를 알아볼 때(`ResourceManagers.ImagePath`)와, E코어 항목이 게임이 어느 코어에서 도는지 한 번 볼 때입니다. 게임의 메모리를 읽거나 쓰는 권한은 요청하지 않습니다.
 
 바꾸기 전 값을 `boost-state.json`에 먼저 저장합니다. 앱이 강제로 꺼져도 다음 실행 때 게임 시간 항목을 되돌립니다.
 
@@ -129,7 +146,7 @@ site/download.html          옛 다운로드 페이지 (실제 사이트는 gh-p
 - 설치 프로그램(.exe)이나 Windows용 Steam을 보틀 안에 설치하고, "설치된 게임 찾기"로 목록에 추가합니다. "실행 + 프레임 생성"으로 게임을 켠 뒤 그 창에 프레임 생성을 겁니다.
 - **안 되는 것**: 커널 안티치트(EasyAntiCheat, BattlEye, Vanguard 등) 게임은 대부분 실행되지 않습니다. 스타시티즌도 EAC를 써서 실행되지 않을 가능성이 높습니다. 게임마다 호환성이 다르고 윈도우 PC보다 느릴 수 있습니다.
 - 확인 필요: Wine 빌드에 MoltenVK가 들어 있는지(없으면 DXVK가 동작하지 않고 WineD3D로 실행), 컷신 재생용 GStreamer 필요 여부. 실제 Mac에서 확인해야 합니다.
-- 권리와 라이선스: `LICENSE`, 외부 구성 요소는 `THIRD_PARTY_NOTICES.txt`
+- 권리와 라이선스: `LICENSE`, 외부 구성 요소는 `THIRD_PARTY_NOTICES.txt` (요약 `THIRD_PARTY_NOTICES.md`, 구성 요소 목록 `SBOM.json`: `node tools/sbom/make_sbom.mjs`로 다시 만들고 `node tools/sbom/test_sbom.mjs`로 확인)
 
 ## 가상 메모리 (Windows, RAM 확보 메뉴)
 `Services/VirtualMemory.cs`, `Pages/VirtualMemoryCard.cs`. 설치된 RAM·지금 설정·드라이브 남은 공간을 보여 주고, 자동(Windows) / 권장(게임용: RAM만큼 시작, 최대 2배, 드라이브에 15GB 또는 10%는 남김) / 직접 입력 중 하나를 골라 관리자 확인 한 번으로 저장합니다. 처음 설정을 백업해 두고 '원래대로'로 되돌립니다. 다시 시작해야 적용되고, '지금 다시 시작'은 두 번 눌러야 실행됩니다.
@@ -143,8 +160,8 @@ site/download.html          옛 다운로드 페이지 (실제 사이트는 gh-p
 - **사용 통계**: 동의 후 앱이 무작위 설치 번호, 버전, 운영체제, 플랜, 프레임 생성 배수, 원클릭 부스트 여부를 서버로 보냄(`Services/Telemetry.cs`). 사용권 계약 동의 화면의 '사용 통계 보내기'(처음에는 체크됨)로 고르고, 동의를 마치기 전에는 아무것도 보내지 않음. 키·메일·게임 이름·하드웨어 정보는 보내지 않고, 설정에서 끌 수 있음. 관리자 대시보드에서 실시간으로 봄.
 - **결제 준비 전에는 키가 나가지 않음**: 앱의 '결제하기'는 대시보드에 결제 링크가 있는 플랜만 켜지고(없으면 '결제 준비 중'),
   키는 판매자가 대시보드에서 결제를 확인하고 발급할 때만 나옴. 자동 결제(Lemon Squeezy) 판매 모드 기본값도 '꺼짐'.
-`Services/License.cs`, `Pages/PremiumPage.cs`. 무료: 프레임 생성 2배, 업스케일, 게임 부스트·모니터링·벤치마크, 자원 분배(그래프·우선/낮춤). 프로: 자동·3·4배, 품질 모드, CPU 최대 사용량 제한. 잠긴 기능을 누르면 안내가 뜨고 선택이 되돌아갑니다.
-- 울트라: 프로 전체 + 프레임 생성 6·8배(고정 배수, 자동 최대 배수), 듀얼 GPU, 게임별 자동 최적화, 오버클럭. 어느 플랜이 무엇을 여는지는 `License.UltraOnly`에서 정하고, 표(`PremiumPage.AllRows`)를 함께 고침. 키의 `plan`이 `ultra`일 때만 열림(`License.IsUltra`). 대시보드 '키 직접 발급'에서 등급을 고름. 0.8.4 전 앱은 울트라 키를 프리미엄으로 받음
+`Services/Plans/PlanRules.cs`(어느 플랜이 무엇을 여는지, 모든 게이트가 `License.Allowed`로 이것을 물음), `Services/Plans/PlanMatrix.cs`(플랜 비교 표: 앱의 '★ 플랜'·플랜 창과 사이트 요금제가 같은 줄을 읽고, `SystemBoost.Plans.Tests`가 PlanRules와 맞는지 검사). 무료: 프레임 생성 2배, 업스케일, 게임 부스트·모니터링·벤치마크, 자원 분배(그래프·우선/낮춤). 프로: 자동·3·4배, 품질 모드, CPU 최대 사용량 제한. 잠긴 기능을 누르면 안내가 뜨고 선택이 되돌아갑니다.
+- 울트라: 프로 전체 + 프레임 생성 6·8배(고정 배수. '자동 최대 배수'는 맥 엔진만 씀), 듀얼 GPU, 게임별 자동 최적화, 오버클럭. 어느 플랜이 무엇을 여는지는 `PlanRules.MinTier`에서 정하고, 표(`PlanMatrix.AllRows`)를 함께 고침(테스트가 둘이 어긋나면 실패). 키의 `plan`이 `ultra`일 때만 열림(`License.IsUltra`). 대시보드 '키 직접 발급'에서 등급을 고름. 0.8.4 전 앱은 울트라 키를 프리미엄으로 받음
 - 스팀판: **아직 없음, 팔지 않음**. 'SystemBoost Premium' DLC를 확인하는 자리(`License.Steam`, ISteamOwnership)만 있고 Steamworks.NET은 연결하지 않았음
 - 직접 배포판: 웹 결제 후 라이선스 키(ECDSA P-256 서명) 입력. 앱에는 공개키만 들어감
 - **출시 전에 채울 것**: `License.cs`의 `ServerUrl`(라이선스 서버 배포 주소), `PremiumPage.cs`의 가격 문구, 대시보드의 결제 링크
@@ -152,7 +169,7 @@ site/download.html          옛 다운로드 페이지 (실제 사이트는 gh-p
 - 키 발급: `python3 tools/license_tool.py sign <private.pem> <이메일> [--days 30]` (기간 없으면 평생). 결제 서버도 같은 방식으로 서명하면 됩니다.
 
 ## 자원 분배 (CPU·GPU·메모리)
-`Services/ResourceManager.cs`, `Pages/ResourcePage.cs` — 앱별 사용량을 쌓인 그래프로 보여 주고, 앱마다 우선/보통/낮춤/제한을 고릅니다. 게임 프로세스는 열지도 바꾸지도 않습니다. 다른 앱을 낮춰서 게임 몫을 늘립니다. 앱을 끄면 모두 원래대로 돌아갑니다.
+`Services/ResourceManager.cs`, `Pages/ResourcePage.cs` — 앱별 사용량을 쌓인 그래프로 보여 주고, 앱마다 우선/보통/낮춤/제한을 고릅니다. 게임 프로세스는 바꾸지 않습니다(게임인지 알아보려고 프로그램 위치만 조회). 다른 앱을 낮춰서 게임 몫을 늘립니다. 앱을 끄면 모두 원래대로 돌아갑니다.
 
 | | Windows | macOS |
 |---|---|---|

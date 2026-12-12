@@ -9,6 +9,8 @@
 param([switch]$Restore)
 $ErrorActionPreference = "Continue"
 $root = (Resolve-Path "$PSScriptRoot\..\..").Path
+$sdkDir = Join-Path (Split-Path $root) "dotnet10"   # the .NET SDK of global.json, when it is not installed (see build.ps1)
+if (Test-Path "$sdkDir\dotnet.exe") { $env:PATH = "$sdkDir;$env:PATH" }
 $base = Join-Path $env:LOCALAPPDATA "SystemBoost-Launcher"
 $installed = Join-Path $env:LOCALAPPDATA "SystemBoost\current\SystemBoost.exe"
 $updater = Join-Path $env:LOCALAPPDATA "SystemBoost\Update.exe"
@@ -48,16 +50,19 @@ try {
     Say "start $name"
     $staging = Join-Path $base "$name.tmp"
 
-    Run $cmake @("--build", "$root\native\framegen\build", "--config", "Release")
+    $engineBuild = "$root\native\sbfe2\build"   # the frame generation engine (build.ps1 step 1)
+    if (-not (Test-Path "$engineBuild\CMakeCache.txt")) { Run $cmake @("-S", "$root\native\sbfe2", "-B", $engineBuild, "-A", "x64") }
+    Run $cmake @("--build", $engineBuild, "--config", "Release", "--target", "sb_framegen")
     Run $cmake @("--build", "$root\native\helper\build", "--config", "Release")
     $app = Join-Path $staging "current"
-    Run "dotnet" @("publish", "$root\app\SystemBoost.App\SystemBoost.App.csproj", "-c", "Release", "-r", "win-x64",
+    Push-Location $root   # dotnet looks for global.json (the SDK version) from the current folder up
+    try { Run "dotnet" @("publish", "$root\app\SystemBoost.App\SystemBoost.App.csproj", "-c", "Release", "-r", "win-x64",
                    "--self-contained", "true", "-p:PublishSingleFile=true", "-p:IncludeNativeLibrariesForSelfExtract=true",
-                   "-v", "q", "-nologo", "-o", $app)
+                   "-v", "q", "-nologo", "-o", $app) } finally { Pop-Location }
 
     New-Item -ItemType Directory -Force "$app\native\framegen\shaders" | Out-Null
-    Copy-Item "$root\native\framegen\build\Release\sb_framegen.exe" "$app\native\framegen\"
-    Copy-Item "$root\native\framegen\build\Release\shaders\*" "$app\native\framegen\shaders\"
+    Copy-Item "$engineBuild\Release\sb_framegen.exe" "$app\native\framegen\"
+    Copy-Item "$engineBuild\Release\shaders\*.cso" "$app\native\framegen\shaders\"
     Copy-Item "$root\native\helper\build\Release\sb_helper.exe" $app
     Get-ChildItem $app -Filter *.pdb -File | Remove-Item -Force
 
@@ -94,7 +99,7 @@ try {
     Rename-Item $staging $dir
     $staging = $null
     $exe = Join-Path $dir "current\SystemBoost.exe"
-    foreach ($need in @($exe, "$dir\current\sb_helper.exe", "$dir\current\native\framegen\sb_framegen.exe", "$dir\current\native\framegen\shaders\interpolate.cso")) {
+    foreach ($need in @($exe, "$dir\current\sb_helper.exe", "$dir\current\native\framegen\sb_framegen.exe", "$dir\current\native\framegen\shaders\sb2_synth.cso")) {
         if (-not (Test-Path $need)) { throw "missing $need" }
     }
     Point-Link $exe

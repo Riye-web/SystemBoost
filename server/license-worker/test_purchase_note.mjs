@@ -7,10 +7,12 @@ import { EULA_VERSION, LEGAL_DAYS, purchaseLines, purchaseNote } from "./src/pur
 
 const app = f => readFileSync(new URL("../../app/SystemBoost.App/" + f, import.meta.url), "utf8");
 assert.equal(EULA_VERSION, /const string Version = "([^"]+)"/.exec(app("Services/Eula.cs"))[1], "Eula.cs Version");
-assert.equal(LEGAL_DAYS, Number(/const int LegalDays = (\d+);/.exec(app("Pages/PurchaseInfo.cs"))[1]), "PurchaseInfo.LegalDays");
+assert.equal(LEGAL_DAYS, Number(/const int LegalDays = (\d+);/.exec(app("Services/PurchaseTerms.cs"))[1]), "PurchaseTerms.LegalDays");
 
 const kv = new Map();
-const env = { LICENSES: { get: async k => kv.get(k) ?? null } };
+const md = new Map();
+const env = { LICENSES: { get: async k => kv.get(k) ?? null, getWithMetadata: async k => ({ value: kv.get(k) ?? null, metadata: md.get(k) ?? null }) } };
+const FULL = { name: "Test Seller", rep: "Test Rep", address: "Test Address 1", bizNo: "123-45-67891", mailOrderNo: "2026-Test-0000", email: "seller@example.com", phone: "02-0000-0000" };
 const b64url = s => Buffer.from(s).toString("base64url");
 const keyOf = payload => b64url(JSON.stringify(payload)) + "." + b64url("signature");
 
@@ -20,7 +22,9 @@ const card = keyOf({ plan: "ultra", email: "a@b.c", issued: "2026-12-08T16:30:00
 let { lines, seller } = await purchaseLines(env, card);
 assert.ok(lines.includes("플랜: 울트라 연간"), lines.join("\n"));
 assert.ok(lines.includes("키를 받은 날: 2026-12-09"));
-assert.ok(lines.includes("청약철회: 2026-12-16까지 (키를 받은 날부터 7일)"));
+// nothing entered on the dashboard: the law counts from the day the seller's address can be known, so there is no date
+const noDate = ls => ls.some(l => l.startsWith("청약철회: 판매자 정보가 아직") && l.includes("7일")) && !ls.some(l => /청약철회: \d{4}-/.test(l));
+assert.ok(noDate(lines), lines.join("\n"));
 assert.ok(lines.includes("사용 기간: 2027-12-13까지"));
 assert.ok(lines.some(l => l.startsWith("결제 방식: 카드 구독") && l.includes("제3조 제3항")));
 assert.ok(lines.some(l => l.includes("제3조 제11항")), "minors notice");
@@ -38,13 +42,35 @@ assert.ok(html.includes('<a href="/help">/help</a>') && html.includes('<a href="
 kv.set("config:support", JSON.stringify({ refundDays: 3, seller: { name: "DOKKU <b>&", email: "seller@example.com", bizNo: "" } }));
 ({ lines, seller } = await purchaseLines(env, card));
 assert.deepEqual(seller, [["상호", "DOKKU <b>&"], ["메일", "seller@example.com"]]);
-assert.ok(lines.includes("청약철회: 2026-12-16까지 (키를 받은 날부터 7일)"));
+assert.ok(noDate(lines), "half entered: still no last day");
 html = await purchaseNote(env, card);
 assert.ok(html.includes("<dd>DOKKU &lt;b&gt;&amp;</dd>") && !html.includes("<b>&"));
 assert.ok(!html.includes("사업자등록번호") && !html.includes("판매자가 아직 입력하지 않았어요"));
 
+// complete details: the last day, never under 7 days
+kv.set("config:support", JSON.stringify({ refundDays: 3, seller: FULL }));
+({ lines } = await purchaseLines(env, card));
+assert.ok(lines.includes("청약철회: 2026-12-16까지 (키를 받은 날부터 7일)"));
+
+// what 전자상거래법 제13조 제2항 wants on paper: price, order, when the money is back, late payment, disputes
+const day = keyOf({ plan: "premium", email: "", issued: "2026-12-10T01:00:00Z", expires: "2027-12-13T01:00:00Z" }), said = (ls, ...w) => w.every(x => ls.some(l => l.includes(x)));
+for (const [code, o, pay, want] of [["SB-AAAA-AAAA", { plan: "yearly", method: "manual", amount: 17900 }, null, "결제한 금액: 17,900원"],      // kept with the order
+                                    ["SB-AAAA-BBBB", { plan: "yearly", method: "manual" }, null, "결제한 금액: 19,900원"],                      // an order from before: the price table
+                                    ["SB-AAAA-CCCC", { plan: "yearly", method: "manual", ticket: 10 }, null, "할인 티켓 10% 적용"],            // its amount is only on the payment page
+                                    ["SB-AAAA-DDDD", { plan: "yearly_x5", method: "manual" }, null, "결제 페이지에 표시된 금액"],
+                                    ["SB-AAAA-EEEE", { plan: "ultra_yearly", method: "pg", amount: 59900 }, { amount: 59900 }, "결제한 금액: 59,900원"]]) {
+  md.set("ord:" + code, o); if (pay) kv.set("pay:p:" + code, JSON.stringify(pay));
+  ({ lines } = await purchaseLines(env, day, code));
+  assert.ok(said(lines, want, "주문 코드: " + code), code + "\n" + lines.join("\n"));
+}
+assert.ok(said(lines, "3영업일", "연 15%", "1372", "분쟁조정위원회", "제9조의2 제4항"), lines.join("\n"));
+assert.ok(said(lines, "쓴 뒤에도", "제9조 제1항") && !lines.some(l => /제한될 수 있/.test(l)), "use does not limit a withdrawal");
+({ lines } = await purchaseLines(env, day, "SB-ZZZZ-ZZZZ"));
+assert.ok(!said(lines, "주문 코드: SB-ZZZZ"), "an order that is not there: no made-up lines");
+assert.ok((await purchaseNote(env, day, "SB-AAAA-AAAA")).includes("17,900원"));
+
 // a longer period from the dashboard is shown as it is
-kv.set("config:support", JSON.stringify({ refundDays: 14 }));
+kv.set("config:support", JSON.stringify({ refundDays: 14, seller: FULL }));
 ({ lines } = await purchaseLines(env, card));
 assert.ok(lines.includes("청약철회: 2026-12-23까지 (키를 받은 날부터 14일)"));
 

@@ -1,7 +1,7 @@
 // Manual attack runs against member accounts v2, on this machine only: the Worker (src/index.js) with supabase/accounts.sql
 // on PGlite, the Stats object on node:sqlite, a stand-in for Resend that records mails. Not a test (nothing asserts);
 // it prints what an attacker gets, for docs/ACCOUNT_SECURITY_TEST.md. Throwaway keys and passwords; no network.
-//   npm i --no-save @electric-sql/pglite && node docs/account_attacks.mjs [samples]
+//   npm ci --ignore-scripts && node docs/account_attacks.mjs [samples]
 import { generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";

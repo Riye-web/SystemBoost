@@ -46,6 +46,7 @@ Cloudflare Workers + KV (무료 플랜으로 충분). 결제는 판매자가 직
 | 기록 | 발급 · 차단 · 링크 변경 등 최근 100개 (180일 보관) |
 | 디스코드 공지 | 채널·알림을 고르고 글을 써서 미리 본 뒤 보내기. 템플릿, 보낸 글 수정·삭제(최근 50개). 아래 '디스코드 공지' 참고 |
 | 고객센터 | 문의 목록(처리할 것 · 답변함 · 닫힘 · 환불 · 전체), 답장, 환불 승인 · 거절 · 완료, 설정. 맨 위 '새 소식'에 구매자가 한 일이 새로고침 없이 뜸(탭이 보일 때 30초마다). 아래 '고객센터 · 환불' 참고 |
+| 운영 지표 | 회원 · 설치(DAU/MAU, 사용 통계에 동의한 설치만) · 유료/무료 키 · 전환 · 구독 유지/이탈 · 매출/환불 · 기능 사용 · 버전 · 문의 · 사용권 계약 판(읽기 전용) · 채널별 최신 릴리스 · 무료 요금제 한도. 숫자마다 출처가 적혀 있고 합계만 와요. 탭을 열 때만 불러오고(GET /admin/api/metrics), KV 목록은 한 시간에 한 번만 셈(`src/metrics.js`, `node test_metrics.mjs`) |
 
 **차단**은 앱이 인터넷에 연결된 상태로 켜질 때 적용돼요(`/check`). 오프라인 PC는 다음 연결 때까지 그대로 동작합니다.
 구독 키를 차단하면 갱신도 멈춥니다. 자동 결제 환불(`order_refunded`)은 해당 키를 자동으로 차단합니다.
@@ -53,10 +54,16 @@ Cloudflare Workers + KV (무료 플랜으로 충분). 결제는 판매자가 직
 보안
 - 대시보드는 `ADMIN_TOKEN`이 없거나 6자보다 짧으면 꺼져 있습니다(404).
 - 비밀번호를 틀리면 잠깁니다: 같은 IP에서 5번 틀리면 15분, 전체 합쳐 한 시간에 20번 틀리면 그 시간 동안 잠김.
-  6자리 숫자(100만 가지)를 한 시간에 20번씩 대입하면 수천 년이 걸려요. 대신 누가 일부러 틀려서
+  6자리 숫자(100만 가지)를 한 시간에 20번씩 대입하면 평균 약 3년이면 맞힐 수 있어요. 그러니 비밀번호는 16자 이상의
+  무작위 값으로 하세요(그러면 사실상 맞힐 수 없어요). 대신 누가 일부러 틀려서
   잠깐 잠그게 만들 수는 있어요. 그럴 땐 기다리거나 `wrangler secret put ADMIN_TOKEN`으로 비밀번호를 바꾸세요.
 - 비밀번호는 브라우저 탭 안(sessionStorage)에만 있고 탭을 닫으면 지워집니다. 페이지에 비밀 값은 들어 있지 않습니다.
 - 관리자 API는 다른 사이트에서 호출할 수 없게(CORS 없음) 했고, 페이지는 CSP로 외부 스크립트를 막습니다.
+- 2단계 인증(선택): `wrangler secret put ADMIN_TOTP_SECRET`에 인증 앱(Google Authenticator 등)의 '키 직접 입력'에 넣을
+  base32 비밀 값(16자 이상)을 넣으면, 대시보드가 비밀번호 다음에 6자리 코드를 묻고 12시간짜리 세션을 줍니다.
+  틀린 코드는 틀린 비밀번호와 같이 잠금에 셉니다. 비밀번호나 이 값을 바꾸면 모든 세션이 끝납니다.
+  값이 base32가 아니면 대시보드를 닫습니다(503). 지우면(`wrangler secret delete ADMIN_TOTP_SECRET`) 예전처럼 비밀번호만 씁니다.
+  홈 화면은 비밀번호가 16자보다 짧거나 2단계 인증이 꺼져 있으면 경고를 보여 줍니다.
 - 더 막고 싶다면 Cloudflare Zero Trust Access로 `/admin*` 경로에 본인 메일 로그인을 추가하세요(무료 50명).
 
 ## 디스코드 공지 (`src/announce.js`)
@@ -81,7 +88,7 @@ Cloudflare Workers + KV (무료 플랜으로 충분). 결제는 판매자가 직
 - 할인 티켓: 가입할 때 초대 코드를 쓴 회원은 10% 티켓을 받습니다(30일, 1회). 직접 결제 링크는 금액이 고정이라, 대시보드의 '할인 티켓' 링크(정가의 90%)로 보냅니다. 주문을 승인하면 쓴 것으로 처리하고, 거절하거나 지우면 돌려줍니다. 카드 결제에는 쓸 수 없습니다.
 - 대시보드 '회원'에서 찾기, 차단, 복구 코드 재발급, 삭제를 합니다. '복구 요청'에서 계정 복구 요청을 승인하거나 거절합니다.
 - 무료 플랜은 활동이 없으면 프로젝트가 일시 중지되고 백업이 없습니다. 매시간 작업이 Supabase를 한 번 부르지만, 어떤 활동을 인정하는지는 공개되어 있지 않습니다. 중지되면 Supabase 화면에서 복구합니다. 그동안 회원 기능만 멈추고 키 확인은 그대로 됩니다.
-- 테스트: `npm i --no-save @electric-sql/pglite` 후 `node test_accounts.mjs`, `node test_accounts_security.mjs`, `node test_accounts_email.mjs`, `node test_accounts_gate.mjs`.
+- 테스트: `npm ci --ignore-scripts` 후 `node test_accounts.mjs`, `node test_accounts_security.mjs`, `node test_accounts_email.mjs`, `node test_accounts_gate.mjs`.
   손으로 하는 공격 시험은 `node docs/account_attacks.mjs 40`이고 결과는 `docs/ACCOUNT_SECURITY_TEST.md`에 있습니다.
 
 ### 계정 v2: 메일, 2단계 인증, 기기, 키, 계정 복구 (`src/account_web.js`, `src/mail.js`, `src/totp.js`)
@@ -270,6 +277,7 @@ Lemon Squeezy는 2027년 3월 31일에 결제를 멈추므로 작게 만들었�
 - 구매자 화면(앱, /help)에는 그 사실 중 플랜, 발급일, 받은 지 며칠만, 그것도 키 소유를 보였을 때(`keyVerified`)나 서버가 주문을 찾았을 때(`orderMatched`)만 보입니다. 키 식별 번호는 키를 본 적 있는 누구나 적을 수 있어서, 번호만 적은 사람에게는 아무 사실도 보여 주지 않습니다.
 - 대시보드는 사실을 모두 보여 주고, 번호만 적은 요청에는 "키 소유 확인 안 됨: 구매자가 키 식별 번호만 적었어요"를 붙입니다. 그런 키를 막는 '환불 완료'는 한 번 더 확인해야 합니다(API: `"confirmUnverified": true`, 없으면 409와 그 키 목록).
 - 승인, 거절: 대시보드에서 누르면 구매자에게 메시지가 갑니다. 거절에는 사유가 필요하고, 사유는 구매자에게 보입니다.
+- 카드 결제(결제 회사: 토스페이먼츠, 포트원): 결제 탭에서 환불합니다. 돈이 돌아가기 전에는 '환불 완료'로 바꿀 수 없고, 환불되면 키가 막히고 요청이 저절로 '환불 완료'가 됩니다.
 - 카드 결제(Lemon Squeezy): 판매자가 Lemon Squeezy 대시보드에서 환불하고, 구독이면 구독도 해지합니다. 환불 웹훅이 키를 막고, 그 키를 보여 준 환불 요청을 '환불 완료'로 바꾸고, 주문을 '환불'로 표시합니다.
 - 계좌이체 · 직접 결제: 판매자가 직접 돌려준 뒤 대시보드에서 '환불 완료'를 누릅니다. 그 주문의 키를 모두 막고(묶음이면 묶음 키 전부), 주문을 '환불'로 표시합니다. 키를 남기려면 키를 막지 않게 하고 누릅니다.
 - '환불'로 표시하는 주문은 승인된(결제가 확인된) 주문뿐입니다. 막을 키도 없고 승인된 주문도 아니면 '환불 완료'는 409로 거절됩니다. 주문 코드와 키를 확인하세요.
@@ -280,12 +288,12 @@ Lemon Squeezy는 2027년 3월 31일에 결제를 멈추므로 작게 만들었�
 - 주문 코드가 요청의 대상입니다. 플랜, 발급일, '키를 받은 지 며칠'은 그 주문의 키로 셉니다. 주문에 아직 키가 없으면 비워 둡니다.
 - 구매자가 적은 키는 `facts.otherKeyId`(그 키의 주문은 `facts.otherOrder`)로 따로 두고 `facts.mismatch = true`를 붙입니다. 대시보드는 빨간 경고와 두 구매의 키를 함께 보여 줍니다.
 - 이 요청의 '환불 완료'는 그 다른 키를 막지 않습니다. 그 키의 환불 웹훅도 이 요청을 닫지 않습니다. 다른 구매도 환불한다면 그 구매로 따로 처리합니다.
-- 키만 적은 요청은 키 메모의 주문 코드로 주문을 찾습니다. 주문 기록이 지워진 뒤(90일)에도 그 코드의 키를 모두 찾습니다.
+- 키만 적은 요청은 키 메모의 주문 코드로 주문을 찾습니다. 주문 기록이 지워진 뒤에도 그 코드의 키를 모두 찾습니다.
 - 주문 코드도 키도 서버에 없으면 비교할 것이 없어 경고를 붙이지 않습니다.
 
 자동으로 되지 않는 것
 - 환불할지 정하는 일, 돈을 돌려주는 일, 카드 구독 해지.
-- '환불 완료'는 Lemon Squeezy 구독을 해지하지 않습니다. 키를 막으면 갱신 키는 더 나가지 않지만, 카드 결제는 Lemon Squeezy에서 해지할 때까지 계속됩니다.
+- '환불 완료'는 Lemon Squeezy 구독을 해지하지 않습니다. 키를 막으면 갱신 키는 더 나가지 않지만, 카드 결제는 Lemon Squeezy에서 해지할 때까지 계속됩니다. 결제 회사(토스페이먼츠, 포트원) 구독은 키를 막거나 환불하면 서버가 함께 끝냅니다.
 - 웹훅은 막은 키와 요청의 키가 같고, 구매자가 그 키를 보여 준 요청(서명된 키, 또는 서버가 찾은 주문의 키)만 바꿉니다. 키 식별 번호만 적은 요청이나 갱신된 키를 환불했는데 요청이 그대로면 대시보드에서 '환불 완료'를 누르세요.
 - 답장 알림 메일은 없습니다. 구매자는 앱이나 /help에서, 판매자는 대시보드에서 봅니다.
 
@@ -316,6 +324,16 @@ Lemon Squeezy는 2027년 3월 31일에 결제를 멈추므로 작게 만들었�
   GPTK · Wine · Steam이 없습니다. 통계 코드는 예전 버전이 보내는 os "mac"을 그대로 받습니다.
 - 테스트: `node test_support.mjs`(새 소식은 `node test_stats.mjs`에도)
 
+## 사용권 계약의 판과 개정 (`terms_meta.mjs`, `/terms`)
+판의 기준은 앱의 `app/SystemBoost.App/Assets/terms.json` 한 곳입니다. 판마다 알린 날(KST), 시행일, 바뀐 조항, 불리한 변경 여부, 계약 문서의 SHA-256(BOM을 빼고 줄바꿈을 LF로 바꾼 UTF-8), 실제로 알린 경로의 기록(`notices`: 날짜, 경로, 문서 해시)이 들어 있습니다. 앱(`Services/Eula.cs`, `TermsRules.cs`), `/terms`(`build_terms.mjs`), `/thanks`(`src/purchase_note.js`), 사이트(gh-pages `src/build.py`)가 모두 이 파일과 같은 `eula.txt`를 읽습니다.
+- 시행일 = 알린 날 + 30일(제13조) + 7일(배포·서버·사이트가 다른 날 나가는 경우, 주 1회만 여는 사용자, 첫날 불산입). `node terms_meta.mjs dates`가 오늘 알리면 언제부터인지 보여 줍니다.
+- 계약 문구를 고칠 때: `eula.txt`를 고치고, 머리말에 `개정 시행일: <아무 날짜> (<바뀐 조항>)` 줄을 더하고, `terms.json`의 `versions` 끝에 `"pending": true`, `"file": "eula.txt"`, `articles`(그 줄의 괄호 안과 똑같이), `adverse`, `summary`(앱 · /terms · /help · 사이트에 나오는 요약)를 가진 판을 더하고, 바로 앞 판의 문서를 `Assets/terms/eula-<판>.txt`로 남기고 그 판에 `"file"`을 적습니다. 그다음 `node terms_meta.mjs stamp --draft`로 날짜, 해시, `Eula.Version`, `EULA_VERSION`, `src/terms_page.js`를 맞춥니다(가지에서는 pending이 남아 게이트가 출시를 막습니다).
+- 출시하는 날: `build\windows\check_terms_gate.ps1 -Stamp`(알린 날 = 오늘 KST, 시행일 계산, 파일 다시 만듦, 검사) → 커밋 → 태그. CI도 태그마다 `node terms_meta.mjs check`를 돌려 판, 해시, 날짜가 어긋나면 출시를 멈춥니다. 사이트는 같은 `eula.txt`로 다시 만듭니다.
+- 경로가 실제로 나간 뒤: `check_terms_gate.ps1 -Notice app,server-terms,site,release-notes`(나간 것만)로 기록하고 `terms.json`을 커밋합니다. 기록이 하나라도 생기면 그 판의 날짜는 다시 바뀌지 않습니다.
+- 계약을 바꾸지 않는 출시(버그 수정 등)는 할 일이 없습니다. `eula.txt`의 해시가 지금 판과 같으면 게이트는 그대로 통과합니다.
+- `/terms?v=<판>`은 `terms.json`에 `file`이 있는 이전 판(새 판의 시행일 전까지 아직 동의하지 않은 사용자에게 적용되는 문서)을 보여 줍니다. `/help`에는 지금 판의 개정 안내 상자가 시행일 뒤 30일까지 나옵니다.
+- 관리자 화면에는 아직 계약 관리가 없습니다. 알린 경로의 기록과 개정은 위 도구로 하고, 화면에서는 보기만 합니다.
+
 ## 개인정보 처리방침 (`/privacy`)
 `https://<서버 주소>/privacy`가 개인정보 처리방침입니다. 한국어로만 제공합니다. 앱의 '설정'(저작권과 오픈소스 고지)과 '고객센터'의 동의 칸, /help에서 이 페이지를 엽니다.
 - 원문은 `privacy/privacy.ko.md`입니다. 고쳤다면 `node build_privacy.mjs`로 `src/privacy_page.js`를 다시 만듭니다. 서버는 Markdown을 읽지 않고 만든 HTML만 씁니다. `test_support.mjs`가 만든 파일이 원문과 맞는지 봅니다.
@@ -330,7 +348,7 @@ Lemon Squeezy는 2027년 3월 31일에 결제를 멈추므로 작게 만들었�
   인증은 정해진 것이 없어 적지 않았습니다. EU 대리인을 둘지는 소유자가 정합니다 [사용자 필요].
 
 ## 설치
-1. `npm i -g wrangler` → `wrangler login`
+1. `npm i -g --ignore-scripts wrangler@4.158.0` → `wrangler login`
 2. `wrangler kv namespace create LICENSES` → `wrangler.toml`의 id 교체
 3. 비밀 값 등록 (화면에 붙여 넣는 값은 아무에게도 보여 주지 마세요)
    - `wrangler secret put LICENSE_PRIVATE_KEY` ← systemboost-license-private.pem 내용 전체
@@ -341,6 +359,97 @@ Lemon Squeezy는 2027년 3월 31일에 결제를 멈추므로 작게 만들었�
 
 대시보드를 고쳤다면 `node build_admin.mjs`로 `src/admin_page.js`를 다시 만듭니다. 개인정보 처리방침을 고쳤다면 `node build_privacy.mjs`로 `src/privacy_page.js`를 다시 만듭니다.
 `admin/admin.html`을 파일로 바로 열면 가짜 데이터로 움직이는 시연 모드가 됩니다.
+
+## 결제 계층 (`src/pay/`, 경로 `/pay/*`)
+결제 회사마다 따로 짜지 않도록 한 가지 틀(인터페이스)로 묶었습니다. 결제창 만들기, 웹훅 서명 확인, 이벤트 → 주문·구독 상태,
+구독 해지, 환불, 결제 조회를 결제 회사마다 같은 이름의 함수로 둡니다(`src/pay/core.js` 머리말).
+
+| 결제 수단 | 파일 | 상태 |
+|---|---|---|
+| 모의 결제(mock) | `providers/mock.js` | 테스트용. `SALES_MODE`(또는 대시보드 판매 모드)가 `test`이고 `PAY_MOCK=1`일 때만 응답. 네트워크 없음, 결과가 늘 같음 |
+| 토스페이먼츠 | `providers/toss.js` | 공개 개발 문서로 작성. `TOSS_CLIENT_KEY`(변수)와 비밀 `TOSS_SECRET_KEY`, `TOSS_WEBHOOK_SECRET`이 모두 있어야 켜짐 |
+| 포트원 V2 | `providers/portone.js` | 공개 개발 문서로 작성. `PORTONE_STORE_ID`, `PORTONE_CHANNEL_KEY`(변수)와 비밀 `PORTONE_API_SECRET`, `PORTONE_WEBHOOK_SECRET`이 모두 있어야 켜짐 |
+| 계좌이체 · 직접 결제 | `providers/legacy.js` | 예전 그대로(`/order`, 결제 링크, 판매자 승인) |
+| Lemon Squeezy | `providers/legacy.js` | 예전 그대로 동작만 유지(새 가입 중단, 2027-03-31 종료). 기능을 늘리지 않음 |
+
+둘 다 설정되면 `PAY_PROVIDER`(`toss` 또는 `portone`)로 하나를 고릅니다. 실판매(`live`)에서만, 판매자 정보가 다 있을 때만 열립니다.
+
+**흐름**
+```
+앱: POST /pay/checkout {plan, kind: once|sub, idem}   → {code, url, amount}   (금액은 서버 가격표에서만)
+구매자: url(/pay/page/<code>) → 결제 회사 결제창(카드 정보는 결제 회사에만 입력)
+결제 회사 → /pay/return/<회사>?order=<code>  → 서버가 결제 회사에 확인(토스: 승인 API, 포트원: 결제 조회) → 금액 비교 → 키 발급
+앱: /claim?session=<code>로 키를 받음(예전과 같음)
+웹훅: POST /pay/webhook/<회사>  서명(상수 시간 비교) + 보낸 시각 5분 → 결제 회사에 다시 조회 → 같은 처리(한 번만)
+```
+- **일회 결제**: 연간 플랜만(`kind: "once"`), 키 1년(+3일), 자동 결제 없음.
+- **구독**: 카드 등록(빌링키) → 첫 기간을 바로 결제 → 키. 시간마다 도는 cron이 결제일이 된 구독을 빌링키로 결제하고 새 키를 `sub:<번호>`에 둡니다
+  (0.8.x 앱의 `/renew`가 그대로 받아 감). 구독 번호는 9로 시작하는 19자리(Lemon Squeezy 번호와 겹치지 않음).
+- **결제 실패**: 기간 끝 다음 날, 그다음 날 다시 시도(키는 원래 3일 여유가 있음). 세 번째도 실패하면 구독을 끝내고 더 결제하지 않습니다.
+- **해지**: 구매자는 `/pay/manage`(도움말 페이지와 앱 ★ 플랜에서 연결) 또는 `POST /pay/cancel {key}`, 판매자는 `POST /admin/api/pay/cancel {sub}`.
+  결제 회사의 빌링키를 지우고, 이미 결제한 기간이 끝날 때까지 씁니다. 끝난 구독의 해지는 `409 ended`.
+- **환불**: `POST /admin/api/pay/refund {payment, rule, amount?, reason}`. 금액은 사용권 계약이 정한 규칙으로만:
+  `withdrawal`(제9조 제1항, 키를 받은 날부터 7일(설정이 더 길면 그 기간) 안: 쓴 뒤에도 전액), `blocked`(제9조의2 제4항, 산 뒤에 게임이나 기능이 막히거나 없어짐. `changed`에 바뀐 날, 30일 안: 지금 기간에 낸 돈 전부), `defect`(제9조 제3항, 3개월 안: 전액),
+  `midterm`(제9조의2 제2항)과 `seller_fault`(제9조의2 제3항)는 계약이 금액을 정하지 않아 **판매자가 금액을 입력해야 합니다**(남은 금액 이하).
+  환불하면 그 결제의 키를 막고 구독을 끝내며, 주문은 '환불', 열린 환불 문의는 '환불 완료'가 됩니다. 결제 회사 화면에서 직접 환불해도 웹훅으로 같은 처리.
+- **중복 막기**: 결제창 요청의 `idem`(같은 값 → 같은 주문), 결제 하나에 키 하나(Stats 객체의 "먼저 온 하나만" 카운터 + KV 기록),
+  키·회원마다 구독 하나, 같은 웹훅은 한 번만, 환불은 결제마다 한 번에 하나.
+- **금액**: 요청의 금액은 보지 않습니다. 돌아오는 주소의 금액이 다르면 승인 요청을 보내지 않고, 결제된 금액이 주문과 다르면 키를 주지 않고 결제를 취소합니다.
+- **갱신 전 안내 자료**: `POST /pay/subscription {key}`의 `next: {date, amount, noticeFrom}`(월간 7일 전, 연간 30일 전부터),
+  대시보드용 `GET /admin/api/pay/upcoming?days=30`. 메일은 보내지 않습니다(보낼 곳이 정해지면 이 자료를 씁니다).
+- **가격 변경 동의**: 기존 `/sub/price` 흐름이 이 구독에도 적용됩니다. 상품 번호 없이 안내를 만들 수 있고, 동의한 구독만 `price/move`로 새 가격이 됩니다. 답이 없으면 예전 가격.
+- **영수증 · 내역**: 결제 회사의 영수증 주소만 링크합니다. `POST /pay/history {key}`(또는 회원 `{token}`)는 그 키가 증명하는 결제만 보여 줍니다.
+- 카드 번호, CVC, 비밀번호는 서버와 앱 어디에도 오지 않고 저장되지 않습니다. 빌링키는 KV에만 두고 어떤 응답에도 나오지 않습니다.
+- 대시보드의 **판매 상태·카드 결제** 탭: 판매 상태 바꾸기, 결제 내역, 정기구독, 환불, 해지. 환불과 해지는 플랜, 금액, 가린 구매자 표시(회원 번호 앞 두 글자나 키 번호 앞뒤)를
+  보여 주는 확인 창에서 눌러야 보냅니다. 목록은 KV 메타데이터만 읽고 한 번에 목록 조회 5번까지입니다(`complete: false`면 더 있음). 탭을 열 때만 읽습니다.
+- 관리자 API: `GET /admin/api/pay/config | payments | subs | sub?id= | payment?id= | upcoming`, `POST /admin/api/pay/cancel | refund | renew`.
+
+동시에 일어나는 일과 답을 못 받았을 때(`src/pay/core.js` 머리말, `node test_pay_races.mjs`):
+- 구독마다 잠금 하나(Durable Object)를 자동 결제, 해지, 환불, 가격 변경이 함께 씁니다. 자동 결제가 진행되는 사이에 해지하면 해지가 남고, 그 결제는 바로 전액 돌려줍니다(못 돌려주면 한 시간마다 다시, 작업 기록에 표시).
+- 카드사가 분명히 거절한 것만 실패로 셉니다. 401, 5xx, 시간 초과, '이미 결제됨'은 결제 번호로 먼저 찾아보고, 그래도 모르면 같은 번호로 한 시간 뒤 다시 합니다(14일까지).
+- 환불은 보내기 전에 결제 회사에 이미 돌려준 금액을 묻습니다. 답을 못 받은 환불을 다시 눌러도 두 번 나가지 않습니다.
+- Durable Object에 연결되지 않으면 키를 만들지도, 결제하지도, 환불하지도 않고 "잠시 뒤 다시"라고 답합니다. 해지는 그때도 됩니다.
+- 포트원: 우리 상점, 원화, 설정한 채널의 결제만 받습니다. 시험(TEST) 채널이면 하루짜리 시험 키만 나갑니다.
+- 결제 후 돌아오는 페이지를 새로고침하면 이미 만든 구독을 이어서 처리합니다(토스의 authKey는 한 번만 쓰여요). 카드를 두 번 등록하거나 두 번 결제하지 않습니다.
+- 카드 주문은 손으로 거절하지 않습니다. 닫힌 주문으로 들어온 결제는 전액 자동으로 돌려줍니다.
+- 첫 결제가 적용되지 않은 카드 등록(창을 닫음, 웹훅이 예전 주문을 봄)은 한 시간마다 몇 번(3일쯤) 결제 회사에 물어 키를 내주고, 그래도 없으면 카드 등록을 지웁니다.
+- 해지는 공개 저장 몫이 다 차도 받습니다. 해지할 때 다음 기간의 결제가 진행 중이었는지 한 번 확인하고, 결제됐으면 돌려줍니다.
+- 제9조의2 제4항 환불: 막힌 날이 든 기간의 결제와 그 뒤의 자동 결제를 각각 한 번씩 전액 돌려줍니다.
+- 무작위로 섞은 시험: `node test_pay_invariants.mjs [씨앗 수] [첫 씨앗]`. 받은 돈 = 제공한 기간, 기간마다 한 번 결제, 두 번 환불 없음, 키나 환불 없는 결제 없음, 해지 뒤 결제 없음.
+
+## 주문과 결제 기록의 보관 기간 (`src/pay/util.js`의 `KEEP_PAID`, `KEEP_UNPAID`)
+기간은 마지막으로 쓴 때부터 다시 셉니다(KV 만료). 법이 정한 5년은 전자상거래법 시행령 제6조입니다. 개인정보 처리방침 제2조와 같아야 합니다.
+
+| 기록 | KV | 보관 |
+|---|---|---|
+| 주문: 승인, 환불, 결제했지만 금액이 달라 취소한 주문 | `ord:` | 5년 (대시보드에서 지울 수 없음) |
+| 주문: 신청, 입금 알림만 온 것, 거절 | `ord:` | 90일 |
+| 결제와 환불 | `pay:p:` | 5년, 결제되지 않은 시도 90일 |
+| 구독 | `pay:s:` | 이어지는 동안, 해지 · 종료 · 환불 뒤 5년, 첫 결제가 안 된 것 90일 |
+| 카드 등록 번호(해시)와 구독의 연결 | `pay:bk:` | 등록 뒤 5년 |
+| 회원의 진행 중인 구독 | `pay:m:` | 구독이 끝나면 지움 |
+| 결제창 중복 방지, 처리한 웹훅 표시 | `pay:idem:`, `pay:evt:` | 1일, 7일 |
+
+## 판매 상태 (`GET /status`의 `state`, `src/sales_state.js`)
+사이트와 앱이 고정 문구 대신 읽는 값입니다. 예전 필드(`sales`, `methods`)는 그대로이고 `state`가 더해졌습니다. CORS `*`, 브라우저 캐시 60초.
+```json
+{ "sales": "live", "methods": { "card": [], "manual": ["monthly", "yearly"] },
+  "state": { "code": "subscription", "label": "정기구독 가능", "free": true, "note": "(판매자 메모, 있으면)", "updated": "2026-12-10T00:00:00Z",
+             "labels": { "preparing": "판매 준비 중", "free": "무료 다운로드 가능", "manual": "수동 결제 가능", "card": "카드 결제 가능",
+                         "subscription": "정기구독 가능", "paused": "신규 판매 일시 중단", "maintenance": "점검 중" },
+             "products": { "yearly": { "name": "프로 연간", "code": "subscription", "label": "정기구독 가능",
+                                       "methods": ["subscription", "card", "manual"], "buy": true, "price": { "once": 19900, "sub": 19900 } },
+                           "yearly_x5": { "name": "프로 연간 5대 묶음", "code": "manual", "label": "수동 결제 가능", "methods": ["manual"], "buy": true } } } }
+```
+- `products.<플랜>.buy`가 그 플랜의 구매 버튼, `methods`가 쓸 수 있는 결제 방식(`manual` 결제 링크, `card` 일회 카드 결제, `subscription` 정기구독).
+  `price`는 결제 계층이 파는 플랜에만 있습니다(서버 가격표). 묶음은 계좌이체만.
+- 판매자는 대시보드에서 덮어쓰기만 고릅니다: `POST /admin/api/sales-state {state: auto|preparing|paused|maintenance, plans?: {플랜: "paused"|"on"}, note?}`,
+  `GET /admin/api/sales-state`. `auto`면 실제로 열린 것에서 계산합니다. **카드 · 정기구독은 손으로 켤 수 없고**, 결제 회사 설정이 다 있을 때만 나옵니다(fail closed).
+- `preparing` · `paused` · `maintenance`나 플랜별 `paused`는 실제로도 막습니다: `/order`, `/checkout`, `/pay/checkout`이 503, 예전 `methods`도 비어서 0.8.x 앱의 버튼도 잠깁니다.
+  이미 있는 주문, 갱신, 웹훅, 환불, 고객센터는 그대로입니다.
+
+키 기록(`lic:`, `src/key_keep.js`): 키를 쓰는 동안, 끝나거나 막힌 날부터 결제한 키 5년, 그 밖의 키 1년. 새로 쓰는 기록에는 KV 만료를 함께 적고, 예전 기록은 다시 쓰지 않고 하루 한 번(한국 시간 새벽 3시쯤) 목록을 훑어 기간이 지난 것만 지웁니다(하루 60개까지). 시험: `node test_key_keep.mjs`.
+기록 백업: `tools/backup/README.md` (읽기 전용, `node test_backup.mjs`).
 
 ## 카드 자동 결제 — Lemon Squeezy
 카드 등록 · 매달(매년) 자동 청구 · 환불 · 세금 처리를 Lemon Squeezy가 하고, 결제되면 웹훅으로 키가 자동 발급됩니다(판매자 확인 없이).
@@ -353,11 +462,12 @@ Lemon Squeezy는 2027년 3월 31일에 결제를 멈추므로 작게 만들었�
 6. '실판매'로 바꾸면 실제 카드 결제가 열립니다. 테스트 모드의 상품 번호와 API 키는 실판매에서 쓸 수 없으니 실판매 것으로 다시 넣습니다.
    앱에는 사용권 계약의 카드 구독 조항(제3조 제3항)이 시행되는 2026년 12월 8일 0시(한국 시간)부터 나옵니다. 그 전에 '실판매'로 두어도 앱에는 카드 결제가 나오지 않습니다 (`CARD_LIVE_FROM`, src/index.js).
 
-**판매자 정보가 비면 실판매를 막습니다 (0.8.14)**: 판매 모드가 '실판매'인데 대시보드 '고객센터 설정'의 판매자 정보 중
+**판매자 정보가 비면 아무것도 팔지 않습니다**: 판매 모드와 상관없이 대시보드 '고객센터 설정'의 판매자 정보 중
 상호 · 대표자 · 주소 · 사업자등록번호 · 통신판매업 신고번호 · 이메일 · 전화번호 가운데 하나라도 비어 있으면, `/status`는 결제 방식을
 하나도 내놓지 않고 `/order` · `/checkout` · 카드 플랜 변경(`/subscription/change`)은 `503 {"error":"seller info"}`로 답합니다
 (계좌이체 포함). 상담 시간은 비워도 됩니다. 키 확인 · 갱신 · 웹훅 · 환불 · 고객센터 · 이미 있는 주문의 '결제했어요' · 판매자 승인은
-그대로입니다. 대시보드 홈의 할 일에 '판매자 정보 N개 비어 있음'이 뜹니다. '테스트'와 '꺼짐' 모드는 막지 않습니다.
+그대로입니다. 대시보드 홈의 할 일에 '판매자 정보 N개 비어 있음'이 뜹니다. `/status`의 상태는 '판매 준비 중'이 됩니다. 통신판매업 신고 의무가 없는 판매자는 신고번호 칸에
+`신고 면제: 이유`로 적습니다(구매자에게 적은 그대로 보임. '없음'이나 이유 없는 '면제'는 빈칸과 같음).
 
 어떤 플랜인지는 Lemon Squeezy가 서명해서 보내는 상품 번호로만 정합니다. 결제창 주소의 custom 값은 구매자가 바꿀 수 있어서
 주문 코드를 찾는 데만 씁니다. 첫 결제는 `subscription_created` 한 번으로 키 하나, 갱신은 `subscription_payment_success`(renewal)마다 새 키,
@@ -366,12 +476,49 @@ Lemon Squeezy는 2027년 3월 31일에 결제를 멈추므로 작게 만들었�
 ## 테스트 (로컬, 실제 결제 없이)
 - `node test_card.mjs`: 가짜 Lemon Squeezy와 서명한 웹훅으로 카드 결제 전부(플랜별 결제창, 울트라 키, 중복 없음, 갱신 기간,
   결제창 주소 위조, 플랜 변경, 알 수 없는 상품, 해지, 환불 차단, 판매 모드), 그리고 계좌이체 주문 → 결제 확인 요청 → 승인/거절
-- `node test_announce.mjs`, `node test_referral.mjs`, `node test_accounts.mjs`, `node test_stats.mjs`, `node test_bundle.mjs`, `node test_support.mjs`
+- `node test_announce.mjs`, `node test_referral.mjs`, `node test_accounts.mjs`, `node test_stats.mjs`, `node test_metrics.mjs`, `node test_bundle.mjs`, `node test_support.mjs`
 - `node test_accounts_security.mjs` (실제 Postgres에서 회원 보안 점검, 마이그레이션), `node test_accounts_email.mjs` (메일 가입, 2단계 인증, 기기, 키, 계정 복구, 메일 상한; 메일은 기록만 하고 보내지 않음)
 - `node test_accounts_gate.mjs` (계정 v2 시작 전: git에서 꺼낸 776dd71 서버와 같은 요청을 보내 답과 DB로 가는 값이 같은지, DB에 v2 기록이 없는지, /privacy 안내와 미리 보기; 시작 시각과 그 뒤. git 기록에 776dd71이 있어야 합니다)
 - `node test_kv_public.mjs` (공개 저장 몫이 차도 키 확인 · 갱신 · 웹훅 · 승인은 됨, `PUBLIC_KV_DAY`), `node test_kv_writes.mjs` (동작마다 KV 쓰기 수, `docs/KV_BUDGET.md`)
-- `node test_seller_gate.mjs` (판매자 정보가 비면 실판매 막기), `node test_deposit.mjs` (입금 확인), `node test_alert.mjs` (판매자 디스코드 알림), `node test_windows_only.mjs` (윈도우 전용 문구, 상표 안내), `node test_price.mjs` (가격 변경 동의)
+- `node test_pay.mjs` (결제 계층, 모의 결제: 일회 결제, 구독, 갱신, 실패 · 재시도 · 종료, 해지, 환불 규칙, 내역, 위조 · 재전송 웹훅, 금액 변조, 두 번 클릭, 동시 웹훅, 두 번 환불, 끝난 뒤 해지),
+  `node test_pay_providers.mjs` (토스 · 포트원 어댑터: 보내는 요청, 응답 해석, 서명, 실판매 모드 흐름; 가짜 API), `node test_sales_state.mjs` (판매 상태), `node test_pay_admin.mjs` (대시보드의 결제 · 환불 · 해지, 운영 지표가 실제 결제 기록을 읽는지),
+  `node test_retention.mjs` (주문과 결제 기록의 보관 기간과 안내 문구),
+  `node pay_harness.mjs` (로컬 테스트 벤치: 결제 → 웹훅 → 키 → 갱신 → 실패 → 해지 → 환불을 한 번에 돌리고 단계마다 출력)
+- `node test_seller_gate.mjs` (판매자 정보가 비거나 형식이 틀리면 판매 막기: 사업자등록번호 검증 숫자, 통신판매업 신고번호나 신고 면제와 이유, 전화, 메일, 주소; '준비 중' · '없음' 같은 말은 받지 않음), `node test_deposit.mjs` (입금 확인), `node test_alert.mjs` (판매자 디스코드 알림), `node test_windows_only.mjs` (윈도우 전용 문구, 상표 안내), `node test_price.mjs` (가격 변경 동의)
 
 ## 확인 필요
 - Lemon Squeezy 웹훅 필드 이름(variant_id, billing_reason, order_id, renews_at)은 문서 기준입니다. 실제 테스트 모드 결제로 한 번 확인하세요.
 - 실제 Cloudflare 배포에서는 아직 돌려 보지 않았습니다(로컬 가짜 KV로만 확인).
+- 토스페이먼츠 · 포트원 어댑터는 공개 문서로만 만들었고 실제 결제 회사(테스트 환경 포함)에 보낸 적이 없습니다. 계약 뒤 테스트 키로
+  결제창(브라우저 SDK와 CSP), 웹훅 서명 형식(토스 전송 시각 형식, 포트원 비밀 값 형식), 빌링 결제, 부분 취소를 한 번씩 확인하세요.
+
+## Game compatibility list (`/compat/latest`, src/compat.js)
+
+The app's protection mode uses a signed list of games, anti-cheats and per-feature rules. The private key stays on the
+owner's PC; the Worker only verifies.
+
+1. Once: `node tools/signing/owner_keys.mjs` makes all signing keys, keeps the private ones in `C:\keys` (encrypted for
+   that Windows user, never printed, never in the repository) and puts the public ones into
+   `app/SystemBoost.App/Services/GameCompat/CompatKey.cs` and `wrangler.toml` (`COMPAT_PUBLIC_KEY`). Commit both,
+   release an app with it, deploy the Worker. Until then the app keeps the list it ships with.
+2. Each change: edit `app/SystemBoost.App/Assets/game-compat.json`, then
+   `node tools/compat/sign_compat.mjs --in app/SystemBoost.App/Assets/game-compat.json --out compat-signed.json --bump`.
+   Emergency block: add `--emergency "<game id or *>|<feature or *>|<reason>"`; lift it with `--lift <id>`.
+3. Dashboard → 호환성 목록 → choose `compat-signed.json` → 확인 (signature, rules, what changes; new official
+   allowances are listed first) → 올리기. The app picks it up at its next check (at start after an hour, else daily).
+4. Site page: `node tools/compat/build_site_page.mjs --out <gh-pages>/compat.html`.
+
+KV: `compat:current` (one read per uncached request; the Cache API keeps a copy per colo for 10 minutes) and
+`compat:history` (50 uploads). An upload is two writes. Tests: `node test_compat.mjs`.
+
+## 원격 기능 스위치 (`src/flags.js`, 대시보드 '기능 스위치')
+앱의 기능이나 한 버전 전체를 새 버전 없이 끄는 비상 스위치입니다. 끄기만 할 수 있습니다. 서명은 사장님 PC에서만 합니다.
+1. 한 번만: `node tools/signing/owner_keys.mjs make` → 호환성 목록과 업데이트의 열쇠까지 세 개를 한꺼번에 만듭니다. 개인 열쇠는 이 Windows 계정에서만 열리게
+   암호화해 `C:\keys`에 두고(화면에 나오지 않음, 덮어쓰지 않음), 암호로 잠근 백업은 USB에 둡니다. 공개 열쇠는
+   `app/SystemBoost.App/Services/Update/RemoteSwitches.cs`와 `wrangler.toml`(`FLAGS_PUBLIC_KEY`) 등 정해진 곳에 저절로 들어갑니다. 바뀐 파일을 함께 커밋합니다.
+   한쪽만 바뀌면 `node test_sign_keys.mjs`가 실패하고, `owner_keys.mjs restore`로 다시 채웁니다. 이 열쇠가 든 앱을 출시해야 쓸 수 있습니다.
+2. 끌 것을 적은 `flags.json`(예: `tools/flags/flags.example.json`)을 `node tools/flags/sign_flags.mjs flags.json --out flags.signed.json`으로 서명합니다.
+   `revision`은 올라간 것보다 커야 하고, `expires`(끝나는 때, 400일까지. 안 적으면 180일 뒤)가 지나면 앱은 스위치가 없는 것처럼 동작합니다.
+3. 대시보드 → 기능 스위치 → 파일 고르기 → 확인(무엇이 꺼지고 풀리는지 보임) → 올리기. 앱은 하루에 한 번까지 확인합니다.
+4. 새 버전을 출시할 때 `FlagSet.MinRevision`(앱 `Services/Update/Pure/RemoteFlags.cs`)을 지금까지 서명한 가장 높은 판으로 올립니다. 새로 설치한 앱이 예전 파일을 받지 않게 하는 바닥값입니다.
+시험: `node test_flags.mjs`, 앱 `SystemBoost.Update.Tests`.

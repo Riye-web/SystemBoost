@@ -36,7 +36,8 @@ public sealed record FrameGenStats(double SrcFps, double OutFps, double Multipli
                                    double DelayMs, double AddedLatencyMs, double GenMs, double AnalyzeMs,
                                    double TransferMs, long Late, long Skipped, int Mode, int Divider,
                                    long SrcFrames, long OutFrames, double ActiveSec, bool Idle = false,
-                                   bool Trial = false);
+                                   bool Trial = false, string State = "", double MeasuredSec = 0,
+                                   double[]? SrcGapsMs = null, double[]? OutGapsMs = null);
 
 public static class Platform
 {
@@ -74,6 +75,8 @@ public static class Platform
 public sealed class FrameGenEngine : IDisposable
 {
     private Process? _p;
+    /// The running engine's process id (the real-game measurement reads the engine's own VRAM use), null when none.
+    public int? ProcessId { get { try { return _p is { HasExited: false } p ? p.Id : null; } catch (InvalidOperationException) { return null; } } }
     private StreamWriter? _log;     // what the engine reported in a run: frame rates and timings only
     private long _logged;
     private const long MaxLogBytes = 2_000_000;
@@ -81,7 +84,7 @@ public sealed class FrameGenEngine : IDisposable
     public event Action<FrameGenStats>? Stats;
     public event Action<JsonElement>? Ready;
     public event Action<string, string>? Message;   // (warning|error, text)
-    public event Action? FitStopped;                // the engine stopped generating and shows the game as it is
+    public event Action? FitStopped;                // the macOS engine stopped generating (native/sbfe2 never does)
     /// The engine stopped answering and was ended: by this app, or by itself when the app could not (exit
     /// code 7). Comes before Exited, on the UI thread.
     public event Action? Stalled;
@@ -90,7 +93,7 @@ public sealed class FrameGenEngine : IDisposable
 
     // A stuck engine leaves its last frame in a topmost window over the game and, while upscaling, the cursor
     // blank and held inside the game. Its main loop says "alive" about every second, also while the game is
-    // behind another window and no stats come (native/framegen/src/main.cpp), so a silence means it is stuck.
+    // behind another window and no stats come (native/sbfe2/src/live/main.cpp), so a silence means it is stuck.
     public const int StallSeconds = 8;
     private const long StartGraceMs = 30_000;   // before the first "alive": devices, shaders and capture start up
     private const long SleptMs = 3_000;          // the watch itself was held this long: the PC slept, judge nothing
@@ -100,15 +103,34 @@ public sealed class FrameGenEngine : IDisposable
     private long _lastLine, _lastWatch;
     private volatile bool _beats, _heard;   // "alive" came / any line came
 
-    public void Start(ulong windowId, FrameGenOptions o)
+    /// measure: 실제 게임 측정 (Services/Measure/MeasureRunner.cs). The stats lines come once a second and list every
+    /// frame gap (--frame-times); no run log, the measurement keeps its own files.
+    /// Every start passes protection mode first (GameCompat.GameCompatGuard): a game it blocks throws
+    /// GameCompatBlockedException and nothing starts. There is no way to start the engine on a window around it.
+    public void Start(GameWindow window, FrameGenOptions o, bool measure = false)
     {
+        // each feature of the run is judged on its own (frame generation, upscaling, capture); switching the
+        // multiplier on later is judged again in SetMode
+        var request = GameCompat.EngineRequest.ForRun(o.Mode, o.Upscale, Platform.IsWindows ? o.Capture : "wgc");
+        // a feature the seller switched off remotely (Services/Update/RemoteSwitches.cs) never starts
+        if (Update.RemoteSwitches.BlockedFor(request, measure) is { } off)
+            throw new GameCompat.GameCompatBlockedException(new GameCompat.CompatDecision(
+                GameCompat.CompatFeature.FrameGeneration, false, false, null, off, GameCompat.GameCompatGuard.Db.Revision));
+        var target = GameCompat.GameCompatGuard.TargetOf(window);
+        var (_, decision) = GameCompat.GameCompatGuard.Check(window, request);
+        if (!decision.Allowed) throw new GameCompat.GameCompatBlockedException(decision);
         Stop();
+        _runRequest = request;
+        _runTarget = target;
+        _compatStopping = false;
+        ulong windowId = window.Id;
         var inv = CultureInfo.InvariantCulture;
         // --parent-pid: the engine ends with this process even if stdin stays open somewhere
         var args = $"--hwnd {windowId} --mode {o.Mode} --max-mul {o.MaxMultiplier} --quality {o.Quality} " +
                    $"--sharpness {o.Sharpness.ToString("0.00", inv)} --gen-gpu {o.GenGpu}" +
                    (Platform.IsWindows ? $" --capture {o.Capture} --parent-pid {Environment.ProcessId}" : "") +
-                   (o.Upscale ? " --upscale" : "") + (o.TargetFps > 0 ? $" --target-fps {o.TargetFps}" : "");
+                   (o.Upscale ? " --upscale" : "") + (o.TargetFps > 0 ? $" --target-fps {o.TargetFps}" : "") +
+                   (measure ? " --frame-times --stats-ms 1000" : "");
         var psi = new ProcessStartInfo(Platform.EnginePath, args)
         {
             UseShellExecute = false, CreateNoWindow = true,
@@ -117,7 +139,8 @@ public sealed class FrameGenEngine : IDisposable
         };
         bool upscale = o.Upscale;   // this run's: a later Start must not decide for it
         var p = new Process { StartInfo = psi, EnableRaisingEvents = true };
-        OpenLog(args);
+        if (measure) CloseLog();
+        else OpenLog(args);
         p.OutputDataReceived += (_, e) =>
         {
             if (e.Data == null) return;
@@ -127,10 +150,15 @@ public sealed class FrameGenEngine : IDisposable
         p.ErrorDataReceived += (_, _) => { };
         p.Exited += (_, _) =>
         {
-            RestoreCursorsIfNeeded(upscale);
+            RestoreCursorsIfNeeded(upscale || _compatStopping);   // a protection stop always puts the cursor back
             bool stalled = false;
             try { stalled = p.ExitCode == ExitStalled; } catch (Exception) { }
-            Dispatcher.UIThread.Post(() => { if (stalled) Stalled?.Invoke(); Exited?.Invoke(); });
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (_p != null && !ReferenceEquals(_p, p)) return;   // an engine stopped for a newer one (Start stops the old)
+                if (stalled) Stalled?.Invoke();
+                Exited?.Invoke();
+            });
         };
         p.Start();
         p.BeginOutputReadLine();
@@ -143,6 +171,47 @@ public sealed class FrameGenEngine : IDisposable
             _beats = _heard = false;
             _watch = new Timer(_ => Watch(p), null, 1000, 1000);
         }
+        // protection mode while it runs: an anti-cheat that appears, or a list that changed, ends the run at once
+        _compatWatch = new Timer(_ => CompatWatch(p, target, measure), null,
+                                 GameCompat.GameCompatGuard.WatchSeconds * 1000, GameCompat.GameCompatGuard.WatchSeconds * 1000);
+    }
+
+    /// The run was stopped by protection mode (GameCompatGuard): the reason, before Exited, on the UI thread.
+    public event Action<string>? CompatStopped;
+    /// SetMode refused to switch frame generation on: the reason, on the caller's thread.
+    public event Action<string>? CompatRefused;
+    private Timer? _compatWatch;
+    private int _compatBusy;
+    private volatile GameCompat.EngineRequest? _runRequest;
+    private GameCompat.GameTarget? _runTarget;
+    private volatile bool _compatStopping;
+
+    private void CompatWatch(Process p, GameCompat.GameTarget target, bool measure)
+    {
+        var request = _runRequest;
+        if (request == null) return;
+        if (!ReferenceEquals(p, _p) || Interlocked.Exchange(ref _compatBusy, 1) == 1) return;
+        try
+        {
+            bool exited;
+            try { exited = p.HasExited; }
+            catch (Exception) { exited = true; }
+            if (exited) { Interlocked.Exchange(ref _compatWatch, null)?.Dispose(); return; }
+            // a remote switch that arrived while it runs ends the run at the next watch, like protection mode
+            var reason = Update.RemoteSwitches.BlockedFor(request, measure) ?? GameCompat.GameCompatGuard.RuntimeStop(target, request);
+            if (reason == null || !ReferenceEquals(p, _p)) return;
+            Interlocked.Exchange(ref _compatWatch, null)?.Dispose();
+            _compatStopping = true;
+            // the page hears why, then Stop ends the engine (quit, else killed after 2 s): its window leaves the game
+            // with it, capture ends with the process, and Exited puts the cursor back
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (!ReferenceEquals(p, _p)) return;
+                CompatStopped?.Invoke(reason);
+                Stop();
+            });
+        }
+        finally { Interlocked.Exchange(ref _compatBusy, 0); }
     }
 
     private void Watch(Process p)
@@ -184,6 +253,16 @@ public sealed class FrameGenEngine : IDisposable
         catch (Exception) { _log = null; }
     }
 
+    private void CloseLog()
+    {
+        lock (this)
+        {
+            try { _log?.Dispose(); }
+            catch (Exception) { }
+            _log = null;
+        }
+    }
+
     private void WriteLog(string line)
     {
         lock (this)
@@ -194,7 +273,20 @@ public sealed class FrameGenEngine : IDisposable
         }
     }
 
-    public void SetMode(string mode) => Send($"mode {mode}");
+    /// A run that started without frame generation (upscaling only, or measuring the game alone) asks protection
+    /// mode for frame generation before the multiplier is switched on; refused, nothing is sent.
+    public void SetMode(string mode)
+    {
+        if (_runRequest is { FrameGeneration: false } run && _runTarget is { } target &&
+            !string.Equals(mode, "off", StringComparison.OrdinalIgnoreCase))
+        {
+            if (Update.RemoteSwitches.Blocked(Update.RemoteFeature.FrameGen) is { } off) { CompatRefused?.Invoke(off); return; }
+            var d = GameCompat.GameCompatGuard.Decide(GameCompat.CompatFeature.FrameGeneration, target);
+            if (!d.Allowed) { CompatRefused?.Invoke(d.Reason); return; }
+            _runRequest = run with { FrameGeneration = true };
+        }
+        Send($"mode {mode}");
+    }
     public void SetTarget(int fps) => Send($"target {fps}");
     public void SetSharpness(double s) => Send($"sharp {s.ToString("0.00", CultureInfo.InvariantCulture)}");
     public void Enable(bool on) => Send(on ? "enable" : "disable");
@@ -202,20 +294,15 @@ public sealed class FrameGenEngine : IDisposable
     public void Stop()
     {
         StopWatch();
+        Interlocked.Exchange(ref _compatWatch, null)?.Dispose();
         var p = _p;
         _p = null;
         if (p == null) return;
-        try
+        EngineEnd.Stop(p, () =>
         {
-            if (!p.HasExited)
-            {
-                Send(p, "quit");
-                p.StandardInput.Close();   // the engine also quits on stdin EOF
-                if (!p.WaitForExit(2000)) p.Kill();
-            }
-        }
-        catch (InvalidOperationException) { }
-        p.Dispose();
+            Send(p, "quit");
+            p.StandardInput.Close();   // the engine also quits on stdin EOF
+        });
     }
 
     public void Dispose() => Stop();
@@ -245,7 +332,8 @@ public sealed class FrameGenEngine : IDisposable
                     case "stats": Stats?.Invoke(ParseStats(r)); break;
                     case "ready": Ready?.Invoke(r); break;
                     case "fit":
-                        // resting near the limit, or a trial run that passed: the stats lines say so
+                        // "idle" and "shown" came from the engine of 0.8.22 and earlier (rest near the limit, a trial
+                        // run that passed); no engine sends them now, they are still skipped
                         if (r.TryGetProperty("idle", out _) || r.TryGetProperty("shown", out _)) break;
                         Message?.Invoke("warning", FitText(r));
                         if (r.TryGetProperty("stopped", out _)) FitStopped?.Invoke();
@@ -259,15 +347,16 @@ public sealed class FrameGenEngine : IDisposable
         catch (KeyNotFoundException) { }
     }
 
+    // The Windows engine (native/sbfe2, CostController.h) sends only {"fit","quality"}: one step down when the GPU time
+    // of a frame stays near the game's frame interval. Generation stays on; at the lowest step it warns once
+    // (a plain warning line). "stopped" and "maxOut" come from the macOS engine only.
     private static string FitText(JsonElement r)
     {
-        if (r.TryGetProperty("nogain", out _)) return "프레임 생성이 게임 혼자일 때보다 프레임을 더 내지 못해서 멈췄어요. 게임 화면을 그대로 보여 줘요.";
-        if (r.TryGetProperty("trial", out _)) return "게임 혼자일 때보다 프레임이 늘지 않아서 품질을 '저사양' 단계로 낮춰 다시 재 보고 있어요. 그동안 게임 화면을 그대로 보여 줘요.";
         if (r.TryGetProperty("stopped", out _)) return "GPU 여유가 없어 프레임 생성을 멈췄어요. 게임 화면을 그대로 보여 줘요.";
         if (r.TryGetProperty("maxOut", out _)) return "출력이 계속 밀려서 출력 프레임 수를 낮췄어요.";
         var quality = r.TryGetProperty("quality", out var q) ? q.GetString() : null;
         var name = quality switch { "low" => "저사양", "performance" => "성능", _ => "균형" };
-        return $"출력이 계속 밀려서 품질을 '{name}' 단계로 낮췄어요. 다음에 시작할 때는 원래 설정으로 돌아가요.";
+        return $"그래픽카드가 따라가지 못해서 품질을 '{name}' 단계로 낮췄어요. 프레임 생성은 계속 켜져 있어요. 다음에 시작할 때는 고른 품질로 돌아가요.";
     }
 
     private static double D(JsonElement r, string k) => r.TryGetProperty(k, out var v) ? v.GetDouble() : 0;
@@ -277,7 +366,18 @@ public sealed class FrameGenEngine : IDisposable
         (long)D(r, "late"), (long)D(r, "skipped"), (int)D(r, "mode"), (int)D(r, "divider"),
         (long)D(r, "srcFrames"), (long)D(r, "outFrames"), D(r, "activeSec"),
         r.TryGetProperty("idle", out var idle) && idle.ValueKind == JsonValueKind.True,
-        r.TryGetProperty("trial", out var trial) && trial.ValueKind == JsonValueKind.True);
+        r.TryGetProperty("trial", out var trial) && trial.ValueKind == JsonValueKind.True,
+        r.TryGetProperty("state", out var state) ? state.GetString() ?? "" : "", D(r, "measuredSec"),
+        Gaps(r, "srcMs"), Gaps(r, "outMs"));
+
+    private static double[]? Gaps(JsonElement r, string k)
+    {
+        if (!r.TryGetProperty(k, out var a) || a.ValueKind != JsonValueKind.Array) return null;
+        var list = new double[a.GetArrayLength()];
+        int i = 0;
+        foreach (var v in a.EnumerateArray()) list[i++] = v.GetDouble();
+        return list;
+    }
 
     // ---- one-shot queries ---------------------------------------------------
     private static async Task<JsonElement?> QueryAsync(string arg)
@@ -313,7 +413,18 @@ public sealed class FrameGenEngine : IDisposable
             list.Add(new GameWindow(w.GetProperty("id").GetUInt64(), w.GetProperty("app").GetString() ?? "",
                                     w.GetProperty("title").GetString() ?? "", w.GetProperty("w").GetInt32(),
                                     w.GetProperty("h").GetInt32()));
+        // never SystemBoost itself: its own windows, the engine's and the helper's, anything it started (but the test scene)
+        if (OperatingSystem.IsWindows()) list = WithoutOwnWindows(list);
         return (list, null);
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    private static List<GameWindow> WithoutOwnWindows(List<GameWindow> list)
+    {
+        IReadOnlyList<Measure.ProcEntry> procs;
+        try { procs = Measure.ProcessTable.Snapshot(); }
+        catch (Exception) { procs = Array.Empty<Measure.ProcEntry>(); }   // no process list: at least this process's own windows go
+        return Measure.OwnWindows.Filter(list, x => Measure.ProcessTable.WindowPid(x.Id), Environment.ProcessId, procs);
     }
 
     public static async Task<List<GpuItem>> ListGpusAsync()

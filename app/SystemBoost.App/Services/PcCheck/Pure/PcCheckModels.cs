@@ -7,7 +7,8 @@ using System.Collections.Generic;
 namespace SystemBoost.App.Services.PcCheck;
 
 /// Vendor: "nvidia", "amd", "intel" or "other". EngineValue: the --gen-gpu value of sb_framegen --list-gpus ("" if unknown).
-public sealed record GpuSpec(string Name, string Vendor, bool Integrated, long VramMB, string EngineValue = "");
+/// FeatureLevel: the highest Direct3D 11 feature level the adapter offers (0xb000 = 11_0, 0xc100 = 12_1), 0 when not read.
+public sealed record GpuSpec(string Name, string Vendor, bool Integrated, long VramMB, string EngineValue = "", int FeatureLevel = 0);
 
 /// The primary display now, and the highest refresh rate it offers at this resolution.
 public sealed record DisplaySpec(int Width, int Height, double RefreshHz, double MaxRefreshHz);

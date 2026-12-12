@@ -9,12 +9,17 @@ on:
         description: Build run to test (empty = newest release)
         required: false
 
+# Reads the code and, with gh run download, a build's artifacts; writes nothing.
+permissions:
+  contents: read
+  actions: read
+
 jobs:
   apple-silicon:
     runs-on: macos-15
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - name: Get the package
         env:
           GH_TOKEN: ${{ github.token }}
@@ -28,6 +33,6 @@ jobs:
           fi
       - name: Install and start
         run: bash tools/mac_smoke.sh SystemBoost.pkg
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with: { name: mac-smoke, path: smoke }

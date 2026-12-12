@@ -61,7 +61,8 @@ public sealed class GameNoticeDialog : Window
         row.Children.Add(cancel);
         if (start != null) row.Children.Add(start);
         p.Children.Add(row);
-        Content = p;
+        Content = new ScrollViewer { Content = p, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
+        Ui.FitScreen(this);
 
         OverclockConsentDialog.GuardEnter(this, start, () => Close(false));
         Opened += (_, _) => Dispatcher.UIThread.Post(() => cancel.Focus(), DispatcherPriority.Input);

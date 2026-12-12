@@ -1,0 +1,905 @@
+{
+  "format": 2,
+  "revision": 5,
+  "updated": "2026-12-12",
+  "minAppVersion": "0.8.22",
+  "statusCodes": {
+    "allowed": "공식 허용 확인",
+    "restricted": "공식 제한 확인",
+    "reviewing": "호환성 검증 중",
+    "unknown": "정책 미확인",
+    "notRecommended": "사용 비권장"
+  },
+  "antiCheats": [
+    {
+      "id": "eac",
+      "name": "Easy Anti-Cheat",
+      "resident": false,
+      "scope": "unknown",
+      "scopeNote": "No official statement found that a running Easy Anti-Cheat instance leaves other games alone, so it counts for every game. Set perGame only with an official statement in scopeSources.",
+      "processes": [
+        "EasyAntiCheat.exe",
+        "EasyAntiCheat_EOS.exe",
+        "start_protected_game.exe",
+        "EasyAntiCheat_Setup.exe"
+      ],
+      "services": [
+        "EasyAntiCheat",
+        "EasyAntiCheat_EOS"
+      ],
+      "files": [
+        "EasyAntiCheat",
+        "EasyAntiCheat_EOS",
+        "start_protected_game.exe",
+        "EasyAntiCheat_x64.dll",
+        "EasyAntiCheat_x86.dll"
+      ],
+      "status": "unknown",
+      "sources": [
+        {
+          "url": "https://www.easy.ac/",
+          "checked": "2026-12-10",
+          "official": true,
+          "note": "Official overlay or capture policy not found; Epic help pages were not fetched (robots.txt answered 403)."
+        }
+      ]
+    },
+    {
+      "id": "battleye",
+      "name": "BattlEye",
+      "resident": false,
+      "scope": "unknown",
+      "scopeNote": "No official statement found that a running BattlEye instance leaves other games alone, so it counts for every game. Set perGame only with an official statement in scopeSources.",
+      "processes": [
+        "BEService.exe",
+        "BEService_x64.exe"
+      ],
+      "services": [
+        "BEService",
+        "BEDaisy"
+      ],
+      "files": [
+        "BattlEye",
+        "BEService.exe",
+        "BEService_x64.exe",
+        "BEClient_x64.dll",
+        "BEClient.dll"
+      ],
+      "status": "notRecommended",
+      "sources": [
+        {
+          "url": "https://www.battleye.com/support/faq/",
+          "checked": "2026-12-10",
+          "official": true,
+          "note": "FAQ: non-cheat overlays and visual tools are generally supported; games can block them (Fortnite does). Frame generation is not named."
+        }
+      ]
+    },
+    {
+      "id": "vanguard",
+      "name": "Riot Vanguard",
+      "resident": true,
+      "scope": "resident",
+      "processes": [
+        "vgc.exe",
+        "vgtray.exe",
+        "vgm.exe"
+      ],
+      "services": [
+        "vgc",
+        "vgk"
+      ],
+      "files": [],
+      "status": "notRecommended",
+      "sources": [
+        {
+          "url": "https://support.riotgames.com/en-us/riot/performance/what-is-vanguard",
+          "checked": "2026-12-10",
+          "official": true,
+          "note": "Kernel anti-cheat for Riot games; runs from PC start."
+        }
+      ]
+    },
+    {
+      "id": "vac",
+      "name": "Valve Anti-Cheat (VAC)",
+      "resident": false,
+      "scope": "unknown",
+      "processes": [],
+      "services": [],
+      "files": [],
+      "status": "unknown",
+      "sources": [
+        {
+          "url": "https://help.steampowered.com/en/faqs/view/571A-97DA-70E9-FF74",
+          "checked": "2026-12-10",
+          "official": true,
+          "note": "No official statement on overlays or capture tools found. Runs inside Steam: recognised through this list only."
+        }
+      ]
+    },
+    {
+      "id": "xigncode3",
+      "name": "XIGNCODE3",
+      "resident": false,
+      "scope": "unknown",
+      "processes": [
+        "xcoronahost.xem",
+        "xxd-0.xem",
+        "x3.xem"
+      ],
+      "services": [
+        "xhunter1"
+      ],
+      "files": [
+        "XIGNCODE",
+        "xigncode",
+        "x3.xem"
+      ],
+      "status": "unknown",
+      "sources": [
+        {
+          "url": "https://wellbia.com/?module=Board&action=SiteBoard&sMode=SELECT_FORM&iBrdNo=3",
+          "checked": "2026-12-10",
+          "official": true,
+          "note": "FAQ lists error codes only (0xE019100B: a program unrelated to the game detected)."
+        }
+      ]
+    },
+    {
+      "id": "gameguard",
+      "name": "nProtect GameGuard",
+      "resident": false,
+      "scope": "unknown",
+      "processes": [
+        "GameMon.des",
+        "GameMon64.des",
+        "GameMon.exe",
+        "GameMon64.exe",
+        "GameGuard.des",
+        "npggNT.des"
+      ],
+      "services": [
+        "npggsvc"
+      ],
+      "files": [
+        "GameGuard",
+        "GameGuard.des"
+      ],
+      "status": "unknown",
+      "sources": [
+        {
+          "url": "https://nprotect.com/",
+          "checked": "2026-12-10",
+          "official": true,
+          "note": "Vendor page: blocks client tampering and unauthorised tools. No end-user overlay policy found."
+        }
+      ]
+    },
+    {
+      "id": "nexon-ngs",
+      "name": "Nexon Game Security (BlackCipher)",
+      "resident": false,
+      "scope": "unknown",
+      "processes": [
+        "BlackCipher.aes",
+        "BlackCipher64.aes",
+        "BlackCall.aes",
+        "BlackCall64.aes"
+      ],
+      "services": [],
+      "files": [
+        "BlackCipher"
+      ],
+      "status": "unknown",
+      "sources": [
+        {
+          "url": "https://maplestory.nexon.com/News/Notice/All/144651",
+          "checked": "2026-12-10",
+          "official": true,
+          "note": "Penalties for unauthorised programs caught by the security system."
+        }
+      ]
+    },
+    {
+      "id": "ea-javelin",
+      "name": "EA Javelin Anticheat",
+      "resident": false,
+      "scope": "unknown",
+      "processes": [
+        "EAAntiCheat.GameService.exe",
+        "EAAntiCheat.GameServiceLauncher.exe"
+      ],
+      "services": [
+        "EAAntiCheatService"
+      ],
+      "files": [
+        "EAAntiCheat.GameServiceLauncher.exe"
+      ],
+      "status": "notRecommended",
+      "sources": [
+        {
+          "url": "https://www.ea.com/games/apex-legends/news/javelin-anticheat-announcement",
+          "checked": "2026-12-10",
+          "official": true,
+          "note": "EA help asks to close conflicting overlays and monitoring tools; the list is not exhaustive (help.ea.com timed out)."
+        }
+      ]
+    },
+    {
+      "id": "faceit",
+      "name": "FACEIT Anti-Cheat",
+      "resident": true,
+      "scope": "resident",
+      "processes": [
+        "FACEITClient.exe",
+        "FACEITService.exe",
+        "faceit.exe"
+      ],
+      "services": [
+        "FACEIT",
+        "FACEITService"
+      ],
+      "files": [],
+      "status": "unknown",
+      "sources": []
+    },
+    {
+      "id": "esea",
+      "name": "ESEA Client",
+      "resident": true,
+      "scope": "resident",
+      "processes": [
+        "ESEAClient.exe"
+      ],
+      "services": [],
+      "files": [],
+      "status": "unknown",
+      "sources": []
+    },
+    {
+      "id": "punkbuster",
+      "name": "PunkBuster",
+      "resident": true,
+      "scope": "resident",
+      "processes": [
+        "PnkBstrA.exe",
+        "PnkBstrB.exe"
+      ],
+      "services": [
+        "PnkBstrA",
+        "PnkBstrB"
+      ],
+      "files": [],
+      "status": "unknown",
+      "sources": []
+    },
+    {
+      "id": "ace",
+      "name": "Anti-Cheat Expert (ACE)",
+      "resident": false,
+      "scope": "unknown",
+      "processes": [
+        "SGuard64.exe",
+        "SGuardSvc64.exe",
+        "ACE-Tray.exe"
+      ],
+      "services": [],
+      "files": [
+        "AntiCheatExpert"
+      ],
+      "status": "unknown",
+      "sources": []
+    },
+    {
+      "id": "netease",
+      "name": "NetEase Anti-Cheat",
+      "resident": false,
+      "scope": "unknown",
+      "processes": [
+        "NeacClient.exe"
+      ],
+      "services": [],
+      "files": [],
+      "status": "unknown",
+      "sources": []
+    },
+    {
+      "id": "hoyo",
+      "name": "HoYoverse anti-cheat (mhyprot)",
+      "resident": false,
+      "scope": "unknown",
+      "processes": [],
+      "services": [
+        "mhyprot2",
+        "mhyprot3"
+      ],
+      "files": [
+        "mhypbase.dll"
+      ],
+      "status": "unknown",
+      "sources": []
+    },
+    {
+      "id": "blizzard",
+      "name": "Blizzard anti-cheat",
+      "resident": false,
+      "scope": "unknown",
+      "processes": [],
+      "services": [],
+      "files": [],
+      "status": "restricted",
+      "sources": [
+        {
+          "url": "https://www.blizzard.com/en-us/legal/cd5930c0-2784-420c-a23d-1e0d6ff8599b/",
+          "checked": "2026-12-11",
+          "official": true,
+          "note": "Anti-Cheating Agreement: third-party software not expressly authorised by Blizzard."
+        }
+      ]
+    },
+    {
+      "id": "krafton-kss",
+      "name": "KRAFTON Security Services",
+      "resident": false,
+      "scope": "unknown",
+      "processes": [],
+      "services": [],
+      "files": [],
+      "status": "restricted",
+      "sources": [
+        {
+          "url": "https://store.steampowered.com/app/578080/",
+          "checked": "2026-12-10",
+          "official": true,
+          "note": "Steam page: kernel-level anti-cheat, KSS."
+        }
+      ]
+    },
+    {
+      "id": "elytra",
+      "name": "Elytra Anti-Cheat",
+      "resident": false,
+      "scope": "unknown",
+      "scopeNote": "Its service starts on demand and was seen running before the game's own process, and Embark says it may run in the background on PCs with THE FINALS. Whether it stays when no such game runs is not established, so it counts for every game.",
+      "processes": [
+        "Elytra-Setup.exe"
+      ],
+      "services": [
+        "Elytra.Service"
+      ],
+      "files": [
+        "Elytra",
+        "Elytra-Setup.exe"
+      ],
+      "status": "unknown",
+      "sources": [
+        {
+          "url": "https://www.reachthefinals.com/patchnotes/11-30",
+          "checked": "2026-12-11",
+          "official": true,
+          "note": "Embark: in-house anti-cheat built by VAIIYA Corp, installed and maybe running in the background, in limited testing in THE FINALS. No overlay or capture policy."
+        }
+      ]
+    }
+  ],
+  "games": [
+    {
+      "id": "league-of-legends",
+      "name": "League of Legends",
+      "exe": [
+        "League of Legends.exe"
+      ],
+      "pathHints": [
+        "\\Riot Games\\League of Legends\\"
+      ],
+      "folders": [
+        "League of Legends"
+      ],
+      "windowClasses": [
+        "RiotWindowClass"
+      ],
+      "antiCheat": [
+        "vanguard"
+      ],
+      "protected": true,
+      "status": "notRecommended",
+      "checked": "2026-12-10",
+      "validUntil": "2027-03-10",
+      "sources": [
+        {
+          "url": "https://support.riotgames.com/hc/en-us/articles/225266848-Third-Party-Applications",
+          "checked": "2026-12-10",
+          "official": true,
+          "note": "Apps that give an advantage are banned; if unsure, do not use the app."
+        },
+        {
+          "url": "https://support.riotgames.com/ar-ae/riot/performance/game-memory-access-removed-for-third-party-apps",
+          "checked": "2026-12-10",
+          "official": true,
+          "note": "Game memory access blocked for unknown third-party apps since 2026-10."
+        }
+      ],
+      "notes": "Riot은 오버레이를 메모리를 읽는 도구로만 언급하고, 화면 캡처 방식 도구는 따로 안내하지 않아요. 확실하지 않으면 쓰지 말라고 안내해요.",
+      "features": {}
+    },
+    {
+      "id": "valorant",
+      "name": "VALORANT",
+      "exe": [
+        "VALORANT-Win64-Shipping.exe",
+        "VALORANT.exe"
+      ],
+      "pathHints": [
+        "\\Riot Games\\VALORANT\\"
+      ],
+      "folders": [
+        "VALORANT"
+      ],
+      "windowClasses": [],
+      "antiCheat": [
+        "vanguard"
+      ],
+      "protected": true,
+      "status": "notRecommended",
+      "checked": "2026-12-10",
+      "validUntil": "2027-03-10",
+      "sources": [
+        {
+          "url": "https://support.riotgames.com/en-us/valorant/account/third-party-applications",
+          "checked": "2026-12-10",
+          "official": true,
+          "note": "Same third-party application stance as League of Legends."
+        },
+        {
+          "url": "https://support.riotgames.com/en-us/riot/performance/what-is-vanguard",
+          "checked": "2026-12-10",
+          "official": true,
+          "note": "Vanguard can block files and drivers from loading."
+        }
+      ],
+      "notes": "경쟁 게임이에요. 프레임 생성 도구에 대한 공식 안내는 찾지 못했어요.",
+      "features": {}
+    },
+    {
+      "id": "pubg",
+      "name": "PUBG: BATTLEGROUNDS",
+      "exe": [
+        "TslGame.exe",
+        "TslGame_BE.exe"
+      ],
+      "pathHints": [
+        "\\PUBG\\TslGame\\"
+      ],
+      "folders": [
+        "PUBG"
+      ],
+      "windowClasses": [],
+      "antiCheat": [
+        "krafton-kss",
+        "battleye"
+      ],
+      "protected": true,
+      "status": "restricted",
+      "checked": "2026-12-10",
+      "validUntil": "2027-03-10",
+      "sources": [
+        {
+          "url": "https://pubg.com/news/10338",
+          "checked": "2026-12-10",
+          "official": true,
+          "note": "Dev letter 2026-06-25: unauthorised third-party programs are penalised regardless of name or form; altering the UI without authorisation."
+        },
+        {
+          "url": "https://pubg.com/en/clause/rules_of_conduct",
+          "checked": "2026-12-10",
+          "official": true,
+          "note": "Rules of Conduct 5(1): no unauthorised programs."
+        }
+      ],
+      "notes": "",
+      "features": {}
+    },
+    {
+      "id": "maplestory",
+      "name": "메이플스토리",
+      "exe": [
+        "MapleStory.exe"
+      ],
+      "pathHints": [
+        "\\MapleStory\\"
+      ],
+      "folders": [
+        "MapleStory"
+      ],
+      "windowClasses": [],
+      "antiCheat": [
+        "nexon-ngs"
+      ],
+      "protected": true,
+      "status": "restricted",
+      "checked": "2026-12-10",
+      "validUntil": "2027-03-10",
+      "sources": [
+        {
+          "url": "https://maplestory.nexon.com/News/Notice/All/144651",
+          "checked": "2026-12-10",
+          "official": true,
+          "note": "Operating policy: unauthorised programs detected by the security system are penalised."
+        }
+      ],
+      "notes": "녹화나 오버레이를 따로 언급하지는 않아요. 보안 프로그램이 무엇을 비인가 프로그램으로 보는지에 달려 있어요.",
+      "features": {}
+    },
+    {
+      "id": "lost-ark",
+      "name": "로스트아크",
+      "exe": [
+        "LOSTARK.exe"
+      ],
+      "pathHints": [
+        "\\LOSTARK\\"
+      ],
+      "folders": [
+        "LOSTARK",
+        "Lost Ark"
+      ],
+      "windowClasses": [],
+      "antiCheat": [
+        "eac"
+      ],
+      "protected": true,
+      "status": "unknown",
+      "checked": "2026-12-10",
+      "validUntil": "2027-03-10",
+      "sources": [
+        {
+          "url": "https://amazongames.com/en-us/support/lost-ark/articles/troubleshooting-eac-issues",
+          "checked": "2026-12-10",
+          "official": true,
+          "note": "Global edition (Amazon Games), not the Korean one: uses Easy Anti-Cheat. The Korean operating policy page did not load."
+        }
+      ],
+      "notes": "출처는 글로벌판(Amazon Games)의 안내예요. 글로벌판은 Easy Anti-Cheat를 써요. 한국판(Smilegate)의 안티치트와 운영정책은 공식 페이지로 확인하지 못했어요.",
+      "features": {}
+    },
+    {
+      "id": "overwatch-2",
+      "name": "Overwatch 2",
+      "exe": [
+        "Overwatch.exe"
+      ],
+      "pathHints": [
+        "\\Overwatch\\_retail_\\"
+      ],
+      "folders": [
+        "Overwatch"
+      ],
+      "windowClasses": [],
+      "antiCheat": [
+        "blizzard"
+      ],
+      "protected": true,
+      "status": "restricted",
+      "checked": "2026-12-10",
+      "validUntil": "2027-03-10",
+      "sources": [
+        {
+          "url": "https://www.blizzard.com/en-us/legal/cd5930c0-2784-420c-a23d-1e0d6ff8599b/",
+          "checked": "2026-12-11",
+          "official": true,
+          "note": "Unauthorised programs: any third-party software not expressly authorised by Blizzard."
+        },
+        {
+          "url": "https://us.forums.blizzard.com/en/overwatch/t/unauthorized-third-party-software/213220",
+          "checked": "2026-12-10",
+          "official": true,
+          "note": "Third-party applications that impede competitive integrity are not allowed."
+        }
+      ],
+      "notes": "",
+      "features": {}
+    },
+    {
+      "id": "fortnite",
+      "name": "Fortnite",
+      "exe": [
+        "FortniteClient-Win64-Shipping.exe",
+        "FortniteClient-Win64-Shipping_EAC_EOS.exe",
+        "FortniteClient-Win64-Shipping_BE.exe",
+        "FortniteLauncher.exe"
+      ],
+      "pathHints": [
+        "\\Fortnite\\FortniteGame\\"
+      ],
+      "folders": [
+        "Fortnite"
+      ],
+      "windowClasses": [],
+      "antiCheat": [
+        "eac",
+        "battleye"
+      ],
+      "protected": true,
+      "status": "unknown",
+      "checked": "2026-12-10",
+      "validUntil": "2027-03-10",
+      "sources": [],
+      "notes": "Epic Games 도움말이 프로그램의 읽기를 막아 두어서 공식 안내를 직접 확인하지 못했어요. 확인하기 전까지 '정책 미확인'이고, 안티치트가 있는 게임이라 막아 두는 것은 그대로예요.",
+      "features": {}
+    },
+    {
+      "id": "apex-legends",
+      "name": "Apex Legends",
+      "exe": [
+        "r5apex.exe",
+        "r5apex_dx12.exe"
+      ],
+      "pathHints": [
+        "\\Apex Legends\\",
+        "\\Apex\\r5apex"
+      ],
+      "folders": [
+        "Apex Legends"
+      ],
+      "windowClasses": [],
+      "antiCheat": [
+        "ea-javelin"
+      ],
+      "protected": true,
+      "status": "notRecommended",
+      "checked": "2026-12-10",
+      "validUntil": "2027-03-10",
+      "sources": [
+        {
+          "url": "https://www.ea.com/games/apex-legends/news/javelin-anticheat-announcement",
+          "checked": "2026-12-10",
+          "official": true,
+          "note": "EA Javelin Anticheat replaces Easy Anti-Cheat."
+        }
+      ],
+      "notes": "EA 고객지원은 충돌하는 오버레이와 하드웨어 모니터링 도구를 끄라고 안내해요. 프레임 생성 도구에 대한 안내는 찾지 못했어요.",
+      "features": {}
+    },
+    {
+      "id": "counter-strike-2",
+      "name": "Counter-Strike 2",
+      "exe": [
+        "cs2.exe"
+      ],
+      "pathHints": [
+        "\\Counter-Strike Global Offensive\\game\\"
+      ],
+      "folders": [
+        "Counter-Strike Global Offensive"
+      ],
+      "windowClasses": [],
+      "antiCheat": [
+        "vac"
+      ],
+      "protected": true,
+      "status": "notRecommended",
+      "checked": "2026-12-10",
+      "validUntil": "2027-03-10",
+      "sources": [
+        {
+          "url": "https://store.steampowered.com/app/730/",
+          "checked": "2026-12-10",
+          "official": true,
+          "note": "Steam page: VAC."
+        }
+      ],
+      "notes": "2023년 Valve는 게임 코드를 건드리는 기능(AMD Anti-Lag+)이 VAC 정지로 이어진다고 밝혔어요. 오버레이에 대한 공식 안내는 찾지 못했어요.",
+      "features": {}
+    },
+    {
+      "id": "dota-2",
+      "name": "Dota 2",
+      "exe": [
+        "dota2.exe"
+      ],
+      "pathHints": [
+        "\\dota 2 beta\\"
+      ],
+      "folders": [
+        "dota 2 beta"
+      ],
+      "windowClasses": [],
+      "antiCheat": [
+        "vac"
+      ],
+      "protected": true,
+      "status": "unknown",
+      "checked": "2026-12-10",
+      "validUntil": "2027-03-10",
+      "sources": [
+        {
+          "url": "https://store.steampowered.com/app/570/",
+          "checked": "2026-12-10",
+          "official": true,
+          "note": "Steam page: VAC. Nothing Dota-specific on overlays found."
+        }
+      ],
+      "notes": "",
+      "features": {}
+    },
+    {
+      "id": "genshin-impact",
+      "name": "원신 (Genshin Impact)",
+      "exe": [
+        "GenshinImpact.exe",
+        "YuanShen.exe"
+      ],
+      "pathHints": [
+        "\\Genshin Impact Game\\"
+      ],
+      "folders": [
+        "Genshin Impact",
+        "Genshin Impact Game"
+      ],
+      "windowClasses": [],
+      "antiCheat": [
+        "hoyo"
+      ],
+      "protected": true,
+      "status": "notRecommended",
+      "checked": "2026-12-10",
+      "validUntil": "2027-03-10",
+      "sources": [
+        {
+          "url": "https://www.hoyolab.com/article/18005",
+          "checked": "2026-12-10",
+          "official": true,
+          "note": "Action against accounts using scripts or other third-party software to exploit the game."
+        }
+      ],
+      "notes": "",
+      "features": {}
+    },
+    {
+      "id": "elden-ring",
+      "name": "ELDEN RING",
+      "exe": [
+        "eldenring.exe"
+      ],
+      "pathHints": [
+        "\\ELDEN RING\\Game\\"
+      ],
+      "folders": [
+        "ELDEN RING"
+      ],
+      "windowClasses": [],
+      "antiCheat": [
+        "eac"
+      ],
+      "protected": true,
+      "status": "unknown",
+      "checked": "2026-12-11",
+      "validUntil": "2027-03-11",
+      "sources": [
+        {
+          "url": "https://store.steampowered.com/eula/1245620_eula_0",
+          "checked": "2026-12-11",
+          "official": true,
+          "note": "EULA 24(a): Easy Anti-Cheat scans the hardware's memory; 12(g): no unauthorised third-party tools to cheat. Overlays and capture are not named."
+        }
+      ],
+      "notes": "사용권 계약에 Easy Anti-Cheat를 쓴다고 적혀 있어요. 오버레이나 화면 캡처에 대한 공식 안내는 찾지 못했어요.",
+      "features": {}
+    },
+    {
+      "id": "wardogs",
+      "name": "WARDOGS",
+      "exe": [
+        "WardogsClient-Win64-Shipping.exe",
+        "WardogsLauncher-Shipping.exe"
+      ],
+      "pathHints": [
+        "\\common\\Wardogs\\"
+      ],
+      "folders": [
+        "Wardogs"
+      ],
+      "windowClasses": [],
+      "antiCheat": [
+        "elytra"
+      ],
+      "protected": true,
+      "status": "restricted",
+      "checked": "2026-12-11",
+      "validUntil": "2027-03-11",
+      "sources": [
+        {
+          "url": "https://www.wardogs.com/eula",
+          "checked": "2026-12-11",
+          "official": true,
+          "note": "5.2(r): no cheats, mods or any other unauthorised third-party software; 5.2(k): not to be used with any other computer program. Overlays are not named."
+        },
+        {
+          "url": "https://www.wardogs.com/enforcement",
+          "checked": "2026-12-11",
+          "official": true,
+          "note": "The anti-cheat runs whenever the game is played online and watches the applications running meanwhile."
+        },
+        {
+          "url": "https://store.steampowered.com/app/1867240/WARDOGS/",
+          "checked": "2026-12-11",
+          "official": true,
+          "note": "Steam page: kernel-level anti-cheat, Elytra."
+        }
+      ],
+      "notes": "커널 수준 안티치트 Elytra를 쓰고, 허가하지 않은 외부 프로그램을 금지해요. 오버레이나 화면 캡처를 따로 언급하지는 않아요.",
+      "features": {}
+    },
+    {
+      "id": "once-human",
+      "name": "Once Human",
+      "exe": [
+        "ONCE_HUMAN.exe"
+      ],
+      "pathHints": [
+        "\\common\\Once Human\\"
+      ],
+      "folders": [
+        "Once Human"
+      ],
+      "windowClasses": [],
+      "antiCheat": [
+        "netease"
+      ],
+      "protected": true,
+      "status": "restricted",
+      "checked": "2026-12-11",
+      "validUntil": "2027-03-11",
+      "sources": [
+        {
+          "url": "https://www.oncehuman.game/news/update/20250421/40780_1229046.html",
+          "checked": "2026-12-11",
+          "official": true,
+          "note": "Fair play policy: cheats and third-party tools that compromise fairness are prohibited. Overlays and the anti-cheat's name are not mentioned."
+        },
+        {
+          "url": "https://store.steampowered.com/eula/2139460_eula_0",
+          "checked": "2026-12-11",
+          "official": true,
+          "note": "4.5(a): no cheats, hacks, mods or any other unauthorised third-party software."
+        }
+      ],
+      "notes": "허가하지 않은 외부 프로그램을 금지해요. 안티치트 이름은 공식 페이지에 없고, NetEase의 안티치트(NEAC)를 쓴다고 알려져 있어요. 게임 폴더에는 알아볼 수 있는 안티치트 파일이 없어요.",
+      "features": {}
+    },
+    {
+      "id": "escape-from-tarkov",
+      "name": "Escape from Tarkov",
+      "exe": [
+        "EscapeFromTarkov.exe",
+        "EscapeFromTarkov_BE.exe"
+      ],
+      "pathHints": [
+        "\\Escape from Tarkov\\"
+      ],
+      "folders": [
+        "Escape from Tarkov"
+      ],
+      "windowClasses": [],
+      "antiCheat": [
+        "battleye"
+      ],
+      "protected": true,
+      "status": "unknown",
+      "checked": "2026-12-12",
+      "validUntil": "2027-03-12",
+      "sources": [
+        {
+          "url": "https://www.battleye.com/",
+          "checked": "2026-12-12",
+          "official": true,
+          "note": "BattlEye's own site (the anti-cheat maker) lists Escape from Tarkov among the games it protects. Battlestate Games' legal pages were not read (their robots.txt disallows /legal), so nothing is known about overlays or capture."
+        }
+      ],
+      "notes": "안티치트 BattlEye를 쓰는 게임이라 보호 모드로 막아 둬요. BattlEye 공식 사이트의 보호 게임 목록에 있어요. 오버레이나 화면 캡처에 대한 게임사(Battlestate Games)의 안내는 아직 찾지 못했어요.",
+      "features": {}
+    }
+  ],
+  "emergency": []
+}

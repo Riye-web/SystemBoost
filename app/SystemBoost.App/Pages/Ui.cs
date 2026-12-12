@@ -27,6 +27,18 @@ internal static class Ui
         return b;
     }
 
+    /// Keeps a window inside the screen's free area (a 1366x768 laptop, full HD at 150%): a smaller size to start with,
+    /// and for a window that grows with its content a limit (its content has to scroll).
+    public static void FitScreen(Window w)
+    {
+        if (w.Screens.Primary is not { } screen || screen.Scaling <= 0) return;
+        const double frame = 40;   // title bar and border
+        double width = screen.WorkingArea.Width / screen.Scaling - 16, height = screen.WorkingArea.Height / screen.Scaling - frame;
+        if (w.Width > width) w.Width = Math.Max(w.MinWidth, width);
+        if (w.SizeToContent == SizeToContent.Height) w.MaxHeight = Math.Max(360, height);
+        else if (w.Height > height) w.Height = Math.Max(w.MinHeight, height);
+    }
+
     public static Button Button(string text, string cls)
     {
         var b = new Button { Content = text };
@@ -34,10 +46,12 @@ internal static class Ui
         return b;
     }
 
-    /// Opens a web page in the browser. False when there is no window or the browser did not start.
+    /// Opens a web page in the browser. False when the address is not https (WebLink), there is no window, or the
+    /// browser did not start. Every address the app opens goes through here.
     public static async Task<bool> OpenUrl(Control from, string url)
     {
-        try { return TopLevel.GetTopLevel(from) is { } top && await top.Launcher.LaunchUriAsync(new Uri(url)); }
+        if (WebLink.Https(url) is not { } address) return false;
+        try { return TopLevel.GetTopLevel(from) is { } top && await top.Launcher.LaunchUriAsync(address); }
         catch (Exception) { return false; }
     }
 

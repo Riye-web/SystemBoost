@@ -2,14 +2,17 @@
   <!-- SystemBoost v0.6 - one UI for Windows and macOS (Avalonia). -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
     <AssemblyName>SystemBoost</AssemblyName>
     <RootNamespace>SystemBoost.App</RootNamespace>
-    <Version>0.8.22</Version>
+    <Version>0.9.0</Version>
     <!-- build\windows\build.ps1 -Adlx: the AMD Radeon driver features are in this build (Services/Gpu/AmdBuild.cs) -->
     <DefineConstants Condition="'$(SbAdlx)' == 'true'">$(DefineConstants);SB_ADLX</DefineConstants>
+    <!-- build\windows\build.ps1 with SIGN_CERT_THUMBPRINT: a code-signed build, which refuses updates whose programs
+         are not signed by the same publisher (Services/Update/Authenticode.cs) -->
+    <DefineConstants Condition="'$(SbSigned)' == 'true'">$(DefineConstants);SB_SIGNED</DefineConstants>
     <Product>SystemBoost</Product>
     <Company>Riye</Company>
     <Authors>Riye</Authors>
@@ -26,6 +29,9 @@
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.2.3" />
     <PackageReference Include="System.Diagnostics.PerformanceCounter" Version="8.0.1" />
     <PackageReference Include="System.ServiceProcess.ServiceController" Version="8.0.1" />
+    <!-- comes with Avalonia (its Linux part; not loaded on Windows or macOS), raised from 0.20.0: CVE-2026-39959 is fixed in
+         0.21.3. Remove this line when Avalonia asks for 0.21.3 or newer itself. -->
+    <PackageReference Include="Tmds.DBus.Protocol" Version="0.21.3" />
     <!-- automatic updates; keep the same version as the vpk tool in build.yml -->
     <PackageReference Include="Velopack" Version="0.0.1298" />
   </ItemGroup>
@@ -37,5 +43,10 @@
     <AvaloniaResource Include="Assets\SystemBoost.ico" />
     <AvaloniaResource Include="Assets\icon_128.png" />
     <AvaloniaResource Include="Assets\eula.txt" />
+    <!-- the agreement's versions (terms.json, server/license-worker/terms_meta.mjs) and the earlier texts still binding until a change is in force -->
+    <AvaloniaResource Include="Assets\terms.json" />
+    <AvaloniaResource Include="Assets\terms\*.txt" />
+    <!-- the game compatibility list (protection mode, Services/GameCompat); checked by app/SystemBoost.GameCompat.Tests -->
+    <EmbeddedResource Include="Assets\game-compat.json" LogicalName="SystemBoost.App.Assets.game-compat.json" />
   </ItemGroup>
 </Project>

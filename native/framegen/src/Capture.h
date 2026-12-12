@@ -2,6 +2,7 @@
 // (Windows.Graphics.Capture / DXGI Desktop Duplication).
 #pragma once
 #include "Win.h"
+#include "CaptureWatch.h"
 #include <memory>
 
 namespace sbfg {
@@ -22,6 +23,16 @@ public:
     // Release the frame returned by TryGet (after copying it).
     virtual void Release() = 0;
     virtual const char* Name() const = 0;
+    // The capture itself says it cannot deliver: not "no news", which a still game gives too (CaptureWatch.h).
+    virtual bool Broken() const = 0;
+    // Asking whether the capture still works, by opening it a second time next to the running one. A source that
+    // cannot do that says no. ProbeAnswer never blocks; Alive puts the new capture in the old one's place and, with
+    // `want`, fills `f` like TryGet. A frame held so far is released then.
+    enum class Probe { Waiting, Alive, Failed };
+    virtual bool CanProbe() const { return false; }
+    virtual bool StartProbe() { return false; }
+    virtual Probe ProbeAnswer(CapturedFrame&, bool /*want*/) { return Probe::Failed; }
+    virtual void EndProbe() {}
 };
 
 // Client rect of hwnd in screen coordinates.
@@ -46,7 +57,8 @@ class CrossAdapterCopy {
 public:
     CrossAdapterCopy(ID3D11Device* src, ID3D11DeviceContext* srcCtx, ID3D11Device* dst,
                      ID3D11DeviceContext* dstCtx);
-    // Copies `box` of `tex` (src adapter); returns texture on dst adapter (box at 0,0).
+    // Copies `box` of `tex` (src adapter); returns texture on dst adapter (box at 0,0). Null: this copy took
+    // longer than 50 ms and its frame is skipped. Throws when none has finished for SlowCopies::kGiveUpSec.
     ID3D11Texture2D* Copy(ID3D11Texture2D* tex, const D3D11_BOX& box);
     double LastMs() const { return lastMs_; }
 
@@ -56,6 +68,7 @@ private:
     ComPtr<ID3D11Texture2D> staging_, upload_;
     UINT w_ = 0, h_ = 0;
     double lastMs_ = 0;
+    SlowCopies slow_;
 };
 
 }  // namespace sbfg

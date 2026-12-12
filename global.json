@@ -1,0 +1,8 @@
+{
+  "sdk": {
+    "version": "10.0.405",
+    "rollForward": "disable",
+    "paths": [ "../dotnet10", "$host$" ],
+    "errorMessage": ".NET SDK 10.0.405 is needed. Unpack the official win-x64 zip (dotnet.microsoft.com/download/dotnet/10.0) to a folder named dotnet10 beside the repository folder, or install it."
+  }
+}

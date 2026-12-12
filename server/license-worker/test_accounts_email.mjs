@@ -4,7 +4,7 @@
 // approve and reject), leaving, and mail being off. Real Postgres (PGlite) with supabase/accounts.sql behind a stand-in
 // for Supabase's RPC route, the Stats object on node:sqlite (fake_stats.mjs), fake KV, and a stand-in for Resend that
 // records mails instead of sending them. Throwaway keys and passwords only; nothing leaves this process.
-//   npm i --no-save @electric-sql/pglite && node test_accounts_email.mjs
+//   npm ci --ignore-scripts && node test_accounts_email.mjs
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";

@@ -74,6 +74,9 @@ public:
         tex_.Reset();
     }
     const char* Name() const override { return "dxgi"; }
+    // not open: the game is on a monitor this adapter does not drive, or the desktop cannot be duplicated now.
+    // While it is open, a wait that times out means nothing on the monitor changed.
+    bool Broken() const override { return !dup_; }
 
 private:
     void Open() {
@@ -138,12 +141,16 @@ ID3D11Texture2D* CrossAdapterCopy::Copy(ID3D11Texture2D* tex, const D3D11_BOX& b
     HRESULT hr;
     while ((hr = srcCtx_->Map(staging_.Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m)) ==
            DXGI_ERROR_WAS_STILL_DRAWING) {
-        if (QpcNow() - t0 > 0.050) throw HrError{DXGI_ERROR_WAS_STILL_DRAWING, "cross-adapter copy timeout"};
+        if (const double now = QpcNow(); now - t0 > 0.050) {
+            if (slow_.late(t0, now)) throw HrError{DXGI_ERROR_WAS_STILL_DRAWING, "cross-adapter copy timeout"};
+            return nullptr;
+        }
         Sleep(0);
     }
     Check(hr, "Map staging");
     dstCtx_->UpdateSubresource(upload_.Get(), 0, nullptr, m.pData, m.RowPitch, 0);
     srcCtx_->Unmap(staging_.Get(), 0);
+    slow_.done();
     lastMs_ = (QpcNow() - t0) * 1000.0;
     return upload_.Get();
 }

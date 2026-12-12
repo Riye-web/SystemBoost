@@ -2,6 +2,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
 using SystemBoost.App.Services;
+using SystemBoost.App.Services.GameCompat;
 using SystemBoost.App.ViewModels;
 using System;
 using System.Globalization;
@@ -62,11 +63,15 @@ public partial class FrameGenPage : UserControl
             }
         };
 
-        // Starting goes through the game notice first (stopping does not).
-        StartButton.Click += async (_, _) => { if (vm.Running || await ConfirmGameUseAsync()) vm.Toggle(); };
+        // Starting goes through protection mode and then the game notice (stopping does not). Protection mode is
+        // decided again inside the engine's start, so this check only spares a notice for a start that cannot happen.
+        StartButton.Click += async (_, _) => { if (vm.Running || (CompatAllows() && await ConfirmGameUseAsync())) vm.Toggle(); };
         AmdSoftwareButton.Click += (_, _) => vm.OpenAmd();
         RefreshButton.Click += async (_, _) => await vm.RefreshAsync();
-        ApplyButton.Click += async (_, _) => { if (vm.Running || await ConfirmGameUseAsync()) vm.Restart(); };
+        ApplyButton.Click += async (_, _) => { if (vm.Running || (CompatAllows() && await ConfirmGameUseAsync())) vm.Restart(); };
+        CompatNoteText.Text = CompatNote;
+        CompatReportButton.Click += async (_, _) => await ReportAsync();
+        CompatListButton.Click += async (_, _) => { if (TopLevel.GetTopLevel(this) is Window owner) await new GameCompatListDialog().ShowDialog(owner); };
         GameNoteText.Text = GameNotice.Short;
         GameNoteMore.Content = GameNotice.More;
         GameNoteMore.Click += async (_, _) => { if (TopLevel.GetTopLevel(this) is Window owner) await new GameNoticeDialog(ask: false).ShowDialog(owner); };
@@ -80,12 +85,28 @@ public partial class FrameGenPage : UserControl
         };
         vm.HistoryChanged += () => Chart.SetData(vm.History);
 
+        PageScroll.SizeChanged += (_, e) => Arrange(e.NewSize);
+
+        // Windows: native/sbfe2 (output = source x multiplier, no wait for the refresh, never rests or stops by itself,
+        // quality steps down under load, added latency measured inside the engine). macOS: native/framegen-mac.
+        bool win = Platform.IsWindows;
+        if (win)
+        {
+            LatencyLabel.Text = "추가 지연 (엔진 측정)";
+            ModeHint.Text = "자동 = 마지막으로 고른 배수, 처음에는 2배 · 배수는 직접 고른 대로만 바뀌어요";
+        }
         NoteText.Text =
-            "· 보간은 다음 프레임을 기다려서 지연이 늘어나요(원본 1프레임 + 처리 시간). 경쟁 게임에는 권장하지 않아요.\n" +
+            (win
+                ? "· 보간은 다음 프레임을 기다려서 지연이 늘어나요(원본 1프레임 + 처리 시간). 경쟁 게임에는 권장하지 않아요. '추가 지연'은 엔진이 게임 화면을 받은 때부터 그 화면을 다시 내보낼 때까지 엔진 안에서 잰 시간이에요. 게임 화면이 캡처되기 전, 모니터 표시, 마우스 · 키보드 입력에 걸리는 시간은 빠져 있어서 실제로는 더 커요.\n"
+                : "· 보간은 다음 프레임을 기다려서 지연이 늘어나요(원본 1프레임 + 처리 시간). 경쟁 게임에는 권장하지 않아요. '추가 지연 (추정)'은 잰 값이 아니고, 캡처, 모니터 표시, 마우스 · 키보드 입력에 걸리는 시간은 빠져 있어서 실제로는 더 클 수 있어요.\n") +
+            "· HDR은 지원하지 않아요. 켜면 밝기와 색이 달라질 수 있으니 Windows와 게임의 HDR을 끄고 쓰세요.\n" +
             "· 6배·8배와 듀얼 GPU는 울트라 플랜 전용이에요.\n" +
-            "· '출력 프레임'을 고르지 않으면 모니터 주사율까지 나와요. 모니터는 주사율만큼만 보여 줘서, 그보다 높게 고른 프레임은 표시되지 않고 GPU만 더 써요.\n" +
-            "· 프레임 생성에는 GPU 여유가 필요해요. 게임이 GPU를 다 쓰면 출력이 원본보다 적어질 수 있어서, 그때는 생성을 멈추고 게임 화면을 그대로 보여 줘요. 게임 프레임을 제한하면 여유가 생기고 결과도 더 고르게 나와요. 그래픽 카드 사양이 낮으면 게임 프레임을 지금의 4분의 3쯤으로 제한하고 2배부터 시작해 보세요.\n" +
-            "· 듀얼 GPU는 켜기 전후로 벤치마크해서 효과가 있을 때만 쓰세요.\n" +
+            (win
+                ? "· 출력은 원본 FPS × 배수예요. 엔진은 모니터 주사율에 맞춰 기다리지 않아서, 주사율이 고정된 모니터에서 출력이 주사율과 맞지 않으면 화면 간격이 고르지 않게 보일 수 있어요. G-SYNC · FreeSync 같은 가변 주사율(VRR) 모니터를 권해요. 주사율보다 많은 프레임은 표시되지 않고 GPU만 더 써요.\n" +
+                  "· 엔진은 프레임 생성을 스스로 쉬거나 끄지 않아요. 그래픽카드가 따라가지 못하면 품질을 한 단계씩 낮추고, 가장 낮은 단계에서도 느리면 한 번 알려 드려요. 그때 게임이 끊기면 프레임 생성을 끄거나 게임 그래픽 설정을 낮춰 보세요.\n"
+                : "· '출력 프레임'을 고르지 않으면 모니터 주사율까지 나와요. 모니터는 주사율만큼만 보여 줘서, 그보다 높게 고른 프레임은 표시되지 않고 GPU만 더 써요.\n" +
+                  "· 프레임 생성에는 GPU 여유가 필요해요. 게임이 GPU를 다 쓰면 출력이 원본보다 적어질 수 있어서, 그때는 생성을 멈추고 게임 화면을 그대로 보여 줘요. 게임 프레임을 제한하면 여유가 생기고 결과도 더 고르게 나와요. 그래픽 카드 사양이 낮으면 게임 프레임을 지금의 4분의 3쯤으로 제한하고 2배부터 시작해 보세요.\n") +
+            "· 듀얼 GPU는 느려질 수도 있어요. 켜기 전과 후를 재서 효과가 있을 때만 쓰세요.\n" +
             (Platform.IsMac
                 ? "· macOS: 처음 실행할 때 '화면 기록' 권한이 필요해요. 업스케일 중에는 실제 커서가 게임 창 안에 머물러요."
                 : "· 게임은 테두리 없는 창 또는 창 모드로 실행하세요.");
@@ -94,6 +115,53 @@ public partial class FrameGenPage : UserControl
         // a game started after the last look has to reach the list without the user knowing about ↻
         AttachedToVisualTree += async (_, _) => { if (!vm.Running) await vm.RefreshAsync(); };
         WindowBox.DropDownOpened += async (_, _) => { if (!vm.Running) await vm.RefreshAsync(); };
+    }
+
+    // Two columns side by side need this much; below it the settings go under the measurements. The height is what the
+    // columns need before they would cut something off: a lower window scrolls the page.
+    private const double TwoColumnsWidth = 1120, BodyHeight = 980;
+    private bool? _stacked;
+
+    private void Arrange(Avalonia.Size room)
+    {
+        bool stacked = room.Width < TwoColumnsWidth;
+        PageBody.Height = stacked ? double.NaN : Math.Max(room.Height, BodyHeight);
+        if (stacked == _stacked) return;
+        _stacked = stacked;
+        PageColumns.ColumnDefinitions = new ColumnDefinitions(stacked ? "*" : "1.25*,20,*");
+        PageColumns.RowDefinitions = new RowDefinitions(stacked ? "Auto,20,Auto" : "*");
+        Grid.SetColumn(SettingsCard, stacked ? 0 : 2);
+        Grid.SetRow(SettingsCard, stacked ? 2 : 0);
+    }
+
+    public const string CompatNote =
+        "안티치트가 있거나 목록에서 제한·비권장인 게임에서는 프레임 생성과 업스케일을 켜지 않아요. 이 막음은 끌 수 없고, 유료 플랜을 사도 같아요. " +
+        "실행 중에 안티치트가 나타나면 바로 멈춰요. 감지는 놓칠 수 있고, 여기서 켤 수 있다고 나와도 계정 조치가 없다는 뜻은 아니에요.";
+
+    private bool CompatAllows()
+    {
+        if (_vm.CompatPreCheck() is not { } reason) return true;
+        _vm.Notice("켜지 않았어요: " + reason);
+        return false;
+    }
+
+    /// '호환성 문제 신고': the report text (no personal data) to the clipboard, then the official Discord.
+    private async Task ReportAsync()
+    {
+        if (_vm.CompatDetection is not { } d || _vm.CompatDecisionNow is not { } decision)
+        {
+            await _vm.UpdateCompatAsync();
+            if (_vm.CompatDetection is not { } d2 || _vm.CompatDecisionNow is not { } dec2) { _vm.Notice("게임 창을 먼저 고르세요. 고른 게임의 정보를 신고에 넣어요."); return; }
+            (d, decision) = (d2, dec2);
+        }
+        var p = CompatReport.Build(Updater.CurrentVersion.Split('+')[0], GameCompatGuard.Db.Revision, GameCompatGuard.OsText, d, decision);
+        var text = CompatReport.Text(p, d.Entry?.Name, d.Entry is { } e ? CompatText.Korean(e.Status) : null);
+        bool copied = false;
+        try { if (TopLevel.GetTopLevel(this)?.Clipboard is { } board) { await board.SetTextAsync(text); copied = true; } }
+        catch (Exception) { }
+        bool opened = await Ui.OpenUrl(this, CompatReport.DiscordUrl);
+        _vm.Notice((copied ? "신고 내용을 복사했어요(게임 실행 파일 이름, 상태, 앱 버전만 들어 있어요). " : "신고 내용을 복사하지 못했어요. ") +
+                   (opened ? "열린 Discord에 붙여 넣어 주세요." : $"브라우저를 열지 못했어요. 이 주소로 들어가 붙여 넣어 주세요: {CompatReport.DiscordUrl}"));
     }
 
     /// A number typed in the box: Enter or leaving it. Empty leaves the choice as it is.

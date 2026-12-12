@@ -1,11 +1,12 @@
 // Local test of member accounts: the worker's real routes and supabase/accounts.sql on real Postgres (PGlite),
 // behind a stand-in for Supabase's /rest/v1/rpc route; fake KV, a throwaway key.
-//   npm i --no-save @electric-sql/pglite && node test_accounts.mjs
+//   npm ci --ignore-scripts && node test_accounts.mjs
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { pgcrypto } from "@electric-sql/pglite/contrib/pgcrypto";
+import { SELLER_SET } from "./fake_seller.mjs";
 import worker from "./src/index.js";
 
 const pg = new PGlite({ extensions: { pgcrypto } });
@@ -34,6 +35,7 @@ globalThis.fetch = async (url, init) => {
 };
 
 const kv = new Map(), md = new Map();
+kv.set("config:support", SELLER_SET);   // without the seller's details nothing is for sale
 const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
 const env = {
   LICENSES: {

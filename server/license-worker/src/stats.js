@@ -18,6 +18,8 @@
 //   counters      named counts with an end time: the admin lockout, per-address limits, the support write budget, the
 //                 subscription-portal cap. One object answers them all one at a time, so a check and its count are one
 //                 step (KV could not do that: tries sent at once all passed). Names hold a salted address hash at most.
+//   locks         one holder at a time for a subscription's renewal, cancellation and refund (counters, lock_values: the
+//                 record's newest copy for 10 minutes).
 //   audit_log     what the seller and the webhooks did (the dashboard's 기록), kept GUARD.auditDays.
 //   admin_access  who opened the dashboard and which personal data it showed: time, salted address hash, route,
 //                 action, target (a key id, ticket number or member id; "검색" for a search, never the search text),
@@ -40,7 +42,11 @@ export const FEED_KINDS = ["ticket", "refund", "reply", "reopen", "close", "card
 const TICKET_RE = /^T-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;   // as in support.js
 // sessionMinutes: an address with no successful admin call for this long logs in again (a "login" row)
 export const GUARD = { auditDays: 180, accessDays: 366, page: 100, sessionMinutes: 30, maxItems: 8 };
+const LOCK_VALUE = 600;        // seconds
 const NAME_RE = /^[A-Za-z0-9:._\/-]{1,160}$/;
+// flushMs: rollup counts are written at most this often; showDays: what the dashboard reads; keepDays: older rows are
+// deleted by the hourly tick; maxCache: the largest cached rollup (bytes of JSON) metricsSave takes
+export const ROLLUP = { flushMs: 60e3, showDays: 30, keepDays: 400, maxCache: 32768 };
 const str = (v, n) => String(v ?? "").slice(0, n);
 
 // The free plan stops the whole worker at 100,000 requests a day, license checks and orders included, and
@@ -67,6 +73,7 @@ CREATE TABLE IF NOT EXISTS support_events (
 CREATE INDEX IF NOT EXISTS support_events_ticket ON support_events(ticket);
 CREATE TABLE IF NOT EXISTS counters (name TEXT PRIMARY KEY, n INTEGER NOT NULL, exp INTEGER NOT NULL) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS counters_exp ON counters(exp);
+CREATE TABLE IF NOT EXISTS lock_values (name TEXT PRIMARY KEY, v TEXT NOT NULL, exp INTEGER NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS audit_log (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, who TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL
 );
@@ -79,6 +86,7 @@ CREATE TABLE IF NOT EXISTS preorders (
   id TEXT PRIMARY KEY, email TEXT NOT NULL, plan TEXT NOT NULL, lang TEXT NOT NULL, at INTEGER NOT NULL
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS preorders_at ON preorders(at);
+CREATE TABLE IF NOT EXISTS rollup (day TEXT NOT NULL, kind TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, kind)) WITHOUT ROWID;
 `;
 
 const koreanDay = ms => new Date(ms + 9 * 3600e3).toISOString().slice(0, 10);
@@ -104,8 +112,12 @@ function fileKind(name) {
 export function countDownloads(list) {
   const total = { winSetup: 0, winPortable: 0, mac: 0, updates: 0 };
   const releases = list.filter(r => !r.draft).map(r => {
-    const c = { tag: String(r.tag_name), published: String(r.published_at || ""), winSetup: 0, winPortable: 0, mac: 0, updates: 0 };
+    const c = { tag: String(r.tag_name), published: String(r.published_at || ""), winSetup: 0, winPortable: 0, mac: 0, updates: 0,
+                pre: r.prerelease === true, channels: [] };
     for (const a of r.assets) {
+      // Velopack writes releases.<channel>.json for every channel a release is on (win, osx, beta, rc)
+      const ch = /^releases\.([A-Za-z0-9_-]{1,40})\.json$/.exec(String(a.name));
+      if (ch && !c.channels.includes(ch[1])) c.channels.push(ch[1]);
       const kind = fileKind(String(a.name));
       if (kind) { c[kind] += Number(a.download_count) || 0; total[kind] += Number(a.download_count) || 0; }
     }
@@ -133,6 +145,92 @@ export class Stats {
     this.scan = null;           // last full scan of recent installs
     this.githubTried = 0;
     this.githubError = "";
+    this.pending = new Map();   // rollup counts not written yet: "day|kind" -> n
+    this.flushed = 0;
+    this.feat = null;           // last feature-usage scan
+  }
+
+  // ---- daily rollups for the operations tab (src/metrics.js): how many requests of each kind this object answered.
+  // Counted in memory and written at most once a minute, one row per (day, kind) changed, never a row per request: a
+  // ping already writes 3 rows and the free plan allows 100,000 rows written a day. What arrived in the last minute
+  // before the object was evicted is lost, so the dashboard calls these numbers estimates.
+  count(kind, t, by = 1) {
+    const k = koreanDay(t) + "|" + kind;
+    this.pending.set(k, (this.pending.get(k) || 0) + by);
+  }
+  flush(t, force = false) {
+    if (!this.pending.size || (!force && t - this.flushed < ROLLUP.flushMs)) return;
+    for (const [k, n] of this.pending) {
+      const [day, kind] = k.split("|");
+      this.sql.exec("INSERT INTO rollup (day, kind, n) VALUES (?, ?, ?) ON CONFLICT(day, kind) DO UPDATE SET n = n + excluded.n", day, kind, n);
+    }
+    this.pending.clear();
+    this.flushed = t;
+  }
+  rollups(t) {
+    this.flush(t, true);   // the dashboard sees everything counted so far
+    const since = koreanDay(t - (ROLLUP.showDays - 1) * DAY), today = koreanDay(t), week = koreanDay(t - 6 * DAY);
+    const out = {};
+    for (const r of this.sql.exec("SELECT day, kind, n FROM rollup WHERE day >= ? ORDER BY day", since)) {
+      const o = out[r.kind] || (out[r.kind] = { today: 0, week: 0, month: 0, peak: 0, peakDay: "", days: 0 });
+      if (r.day === today) o.today = r.n;
+      if (r.day >= week) o.week += r.n;
+      o.month += r.n;
+      o.days++;
+      if (r.n > o.peak) { o.peak = r.n; o.peakDay = r.day; }
+    }
+    const first = this.one("SELECT MIN(day) AS d FROM rollup")?.d || "";
+    return { kinds: out, since: first };
+  }
+
+  // What the opt-in pings say about the last 30 days: feature state at each install's last ping, and the share of
+  // running time with frame generation on (the days table). Reused SCAN_MS like scanInstalls.
+  scanFeatures(t) {
+    const f = { at: t, installs: 0, frameGen: 0, boost: 0, multipliers: {} };
+    for (const r of this.sql.exec("SELECT fg, boost, COUNT(*) AS n FROM installs WHERE last_seen > ? GROUP BY fg, boost", t - 30 * DAY)) {
+      f.installs += r.n;
+      if (r.boost) f.boost += r.n;
+      if (r.fg) { f.frameGen += r.n; f.multipliers[r.fg] = (f.multipliers[r.fg] || 0) + r.n; }
+    }
+    const d = this.one("SELECT COALESCE(SUM(seconds), 0) AS s, COALESCE(SUM(fg_seconds), 0) AS f FROM days WHERE day >= ?", koreanDay(t - 29 * DAY));
+    f.seconds = d.s; f.frameGenSeconds = d.f;
+    return f;
+  }
+
+  metricsRead(t) {
+    if (!this.scan || t - this.scan.at > SCAN_MS) this.scan = this.scanInstalls(t);
+    if (!this.feat || t - this.feat.at > SCAN_MS) this.feat = this.scanFeatures(t);
+    const hist = this.history(t), active = hist.map(d => d.active);
+    const avg = n => { const a = active.slice(-n); return Math.round(a.reduce((x, y) => x + y, 0) / a.length * 10) / 10; };
+    const counted = this.one("SELECT MIN(day) AS d FROM days")?.d || "";
+    const cache = k => { try { return JSON.parse(this.one("SELECT v FROM meta WHERE k = ?", "mx:" + k)?.v || "null"); } catch { return null; } };
+    const saved = this.one("SELECT v FROM meta WHERE k = 'downloads'");
+    const size = this.sql.databaseSize;
+    return {
+      now: t,
+      usage: { dau: hist.at(-1).active, wau: this.scan.week, mau: this.scan.month, avgDau7: avg(7), avgDau30: avg(30), since: counted,
+               installs: this.one("SELECT COALESCE(SUM(installs), 0) AS n FROM days").n, newToday: hist.at(-1).installs,
+               new30: hist.reduce((x, d) => x + d.installs, 0), scannedAt: this.scan.at },
+      plans: this.scan.plans, versions: this.scan.versions, systems: this.scan.systems,
+      features: { ...this.feat, multipliers: { ...this.feat.multipliers } },
+      rollup: this.rollups(t),
+      storage: { bytes: Number.isFinite(size) ? size : null },
+      downloads: saved ? JSON.parse(saved.v) : null,
+      kv: cache("kv"), members: cache("members"),
+    };
+  }
+  // The Worker's hourly KV and Supabase rollups (src/metrics.js), kept here so a dashboard load reads them instead of
+  // listing KV again. Only aggregate numbers: metrics.js never puts an id, mail or name in them.
+  metricsSave(b, t) {
+    let n = 0;
+    for (const k of ["kv", "members"]) {
+      if (!b || b[k] === undefined) continue;
+      const v = JSON.stringify({ at: t, data: b[k] });
+      if (v.length > ROLLUP.maxCache) return { error: "too big" };
+      this.sql.exec("INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", "mx:" + k, v);
+      n++;
+    }
+    return n ? { ok: true } : { error: "nothing" };
   }
 
   one(query, ...args) { return this.sql.exec(query, ...args).toArray()[0]; }
@@ -150,7 +248,14 @@ export class Stats {
   async fetch(req) {
     const path = new URL(req.url).pathname;
     const body = req.method === "POST" ? await req.json() : null;
+    const t = Date.now();
+    this.count("do", t);
+    if (path === "/ping") this.count("ping", t);
+    else if (path === "/gate") this.count("admin", t);
+    this.flush(t);
     if (path === "/ping") return reply(this.ping(body));
+    if (path === "/metrics/read") return reply(this.metricsRead(t));
+    if (path === "/metrics/save") { const r = this.metricsSave(body, t); return reply(r, r.error ? 400 : 200); }
     if (path === "/read") return reply(await this.read());
     if (path === "/downloads") { this.saveDownloads(body); return reply({ ok: true }); }
     if (path === "/tick") { await this.tick(); return reply({ ok: true }); }
@@ -158,6 +263,7 @@ export class Stats {
     if (path === "/feed") return reply(this.feed(body));
     if (path === "/forget") { this.sql.exec("DELETE FROM support_events WHERE ticket = ?", String(body?.ticket || "")); return reply({ ok: true }); }
     if (path === "/take") { const r = this.take(body); return reply(r, r.error ? 400 : 200); }
+    if (path === "/lock") { const r = this.lock(body); return reply(r, r.error ? 400 : 200); }
     if (path === "/peek") { const r = this.peek(body); return reply(r, r.error ? 400 : 200); }
     if (path === "/gate") { const r = this.gate(body); return reply(r, r.error ? 400 : 200); }
     if (path === "/audit") { const r = this.audit(body); return reply(r, r.error ? 400 : 200); }
@@ -180,6 +286,7 @@ export class Stats {
     if (old ? t - old.last_seen < QUIET_MS : today.installs >= MAX_NEW_A_DAY) return { next };
     const gap = old ? t - old.last_seen : Infinity;
     const seconds = gap <= liveSeconds(next) * 1000 ? Math.round(gap / 1000) : 0;   // a longer gap: the app was closed
+    this.count("ping_saved", t);
     this.sql.exec(`INSERT INTO installs (id, first_seen, last_seen, os, ver, plan, fg, boost, country) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT(id) DO UPDATE SET last_seen = excluded.last_seen, os = excluded.os, ver = excluded.ver, plan = excluded.plan,
                                                  fg = excluded.fg, boost = excluded.boost, country = excluded.country`,
@@ -263,6 +370,7 @@ export class Stats {
     this.sql.exec("DELETE FROM installs WHERE last_seen < ?", Date.now() - KEEP_DAYS * DAY);
     this.pruneFeed();
     this.pruneGuard();
+    this.sql.exec("DELETE FROM rollup WHERE day < ?", koreanDay(Date.now() - ROLLUP.keepDays * DAY));
     await this.askGitHub();
   }
 
@@ -421,6 +529,7 @@ export class Stats {
   }
   pruneGuard(t = Date.now()) {
     this.sql.exec("DELETE FROM counters WHERE exp <= ?", t);
+    this.sql.exec("DELETE FROM lock_values WHERE exp <= ?", t);
     this.sql.exec("DELETE FROM audit_log WHERE at < ?", t - GUARD.auditDays * DAY);
     this.sql.exec("DELETE FROM admin_access WHERE at < ?", t - GUARD.accessDays * DAY);
   }
@@ -452,6 +561,35 @@ export class Stats {
     for (const it of items) if (it.max != null && n[it.name] + (it.by || 1) > it.max) return { ok: false, over: it.name, n };
     for (const it of items) { this.bump(it.name, it.ttl, it.by || 1, t); n[it.name] += it.by || 1; }
     return { ok: true, n };
+  }
+  // One holder at a time (src/pay/core.js: a subscription's renewal, cancellation and refund). The holder is a random
+  // token kept in the counter's n, until it drops the lock or ttl runs out.
+  //   take  {name, token, ttl}           -> {ok: true, value} | {ok: false}
+  //   keep  {name, token, ttl}           -> {ok}: still the holder, and ttl runs again
+  //   drop  {name, token, value?, flag?, done?}  -> {ok}; {ok: false, flagged: true} when `flag` was counted meanwhile and
+  //         `done` was not: the holder has to act on it first. Both checks and the drop are one step here.
+  // value: the holder's last copy of the record, handed to the next holder for LOCK_VALUE seconds: KV may show another
+  // data centre's change only after a minute.
+  lock(b) {
+    const op = b?.op || "take", t = Date.now();
+    if (!b || !NAME_RE.test(b.name) || !Number.isSafeInteger(b.token) || b.token < 1 || !["take", "keep", "drop"].includes(op)) return { error: "bad lock" };
+    if (op !== "drop" && !(Number.isInteger(b.ttl) && b.ttl >= 1 && b.ttl <= 3600)) return { error: "bad lock" };
+    if (b.value !== undefined && (typeof b.value !== "string" || b.value.length > 65536)) return { error: "bad lock" };
+    const now = this.value(b.name, t), mine = now === b.token;
+    if (op === "take") {
+      if (now !== 0) return { ok: false };
+      this.bump(b.name, b.ttl, b.token, t);
+      this.sql.exec("DELETE FROM lock_values WHERE exp <= ?", t);
+      const v = this.one("SELECT v FROM lock_values WHERE name = ?", b.name)?.v;
+      return { ok: true, ...(v !== undefined ? { value: v } : {}) };
+    }
+    if (!mine) return { ok: false };
+    if (op === "keep") { this.sql.exec("UPDATE counters SET exp = ? WHERE name = ?", t + b.ttl * 1000, b.name); return { ok: true }; }
+    if (b.value !== undefined)
+      this.sql.exec("INSERT INTO lock_values (name, v, exp) VALUES (?, ?, ?) ON CONFLICT(name) DO UPDATE SET v = excluded.v, exp = excluded.exp", b.name, b.value, t + LOCK_VALUE * 1000);
+    if (b.flag && this.value(b.flag, t) > 0 && !(b.done && this.value(b.done, t) > 0)) return { ok: false, flagged: true };
+    this.sql.exec("DELETE FROM counters WHERE name = ?", b.name);
+    return { ok: true };
   }
   peek(b) {
     const names = Array.isArray(b?.names) ? b.names : null;

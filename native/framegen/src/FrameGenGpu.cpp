@@ -220,12 +220,17 @@ void FrameGenGpu::Motion(int from, int to, std::vector<Tex>& tmp, std::vector<Te
     }
 }
 
-void FrameGenGpu::PushFrame(ID3D11Texture2D* src, const D3D11_BOX& box) {
+void FrameGenGpu::PushFrame(ID3D11Texture2D* src, const D3D11_BOX& box, bool analyse) {
     TimerPoll();
     const int slot = frames_ == 0 ? 0 : 1 - cur_;
     ctx_->CopySubresourceRegion(frame_[slot].tex.Get(), 0, 0, 0, 0, src, 0, &box);
     cur_ = slot;
     ++frames_;
+    if (!analyse) {
+        havePrevFwd_ = false;
+        analyzeMs_ = 0;
+        return;
+    }
     TimerBegin(false);
     BuildPyramid(slot);  // previous frame's pyramid is reused as A
     if (frames_ >= 2) {
@@ -259,12 +264,26 @@ ID3D11Texture2D* FrameGenGpu::Generate(float t) {
         {gen_.uav.Get()}, Groups(capW_), Groups(capH_));
     ID3D11Texture2D* result = gen_.tex.Get();
     if (out_.tex) {
-        Run(sUp_, {gen_.srv.Get()}, {upTmp_.uav.Get()}, Groups(outW_), Groups(outH_));
-        Run(sSharp_, {upTmp_.srv.Get(), cursorSrv_.Get()}, {out_.uav.Get()}, Groups(outW_), Groups(outH_));
+        Upscale(gen_.srv.Get());
         result = out_.tex.Get();
     }
     TimerEnd();
     return result;
+}
+
+void FrameGenGpu::Upscale(ID3D11ShaderResourceView* src) {
+    Run(sUp_, {src}, {upTmp_.uav.Get()}, Groups(outW_), Groups(outH_));
+    Run(sSharp_, {upTmp_.srv.Get(), cursorSrv_.Get()}, {out_.uav.Get()}, Groups(outW_), Groups(outH_));
+}
+
+ID3D11Texture2D* FrameGenGpu::PassThrough() {
+    if (frames_ < 1 || !out_.tex) return nullptr;
+    TimerPoll();
+    TimerBegin(true);
+    SetConstants(Base());
+    Upscale(frame_[cur_].srv.Get());
+    TimerEnd();
+    return out_.tex.Get();
 }
 
 // --- work in flight ---------------------------------------------------------

@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The update system as it is wired: the app's own Program.cs, Updater.cs and StartGuard.cs with the real Velopack,
+       run as separate processes in a pretend installation (a temporary folder) against a local feed and a pretend GitHub on
+       this PC. Only the window is a stand-in (Standins.cs), and Update.exe, which writes down what it was asked to apply.
+       dotnet run -c Release; Windows only (elsewhere it says so and passes). No window, no network. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <RootNamespace>SystemBoost.UpdateFlow.Tests</RootNamespace>
+    <StartupObject>SystemBoost.UpdateFlow.Tests.Entry</StartupObject>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Velopack" Version="0.0.1298" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../SystemBoost.App/Program.cs" Link="App/Program.cs" />
+    <Compile Include="../SystemBoost.App/Services/TermsRules.cs" Link="App/TermsRules.cs" />
+    <Compile Include="../SystemBoost.App/Services/Updater.cs" Link="App/Updater.cs" />
+    <Compile Include="../SystemBoost.App/Services/Update/**/*.cs" Exclude="../SystemBoost.App/Services/Update/RemoteSwitches.cs;../SystemBoost.App/Services/Update/Authenticode.cs;../SystemBoost.App/Services/Update/Pure/UpdateKeys.cs"
+             Link="App/Update/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+  <!-- Two files with what a build fixes (the keys and the one pinned package, "signed build") are compiled from a copy in obj
+       where exactly those values come from the environment. A changed line that no longer matches fails the build. -->
+  <Target Name="KeysFromEnvironment" BeforeTargets="CoreCompile">
+    <PropertyGroup>
+      <Env>global::System.Environment.GetEnvironmentVariable</Env>
+      <KeysText>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/../SystemBoost.App/Services/Update/Pure/UpdateKeys.cs'))</KeysText>
+      <KeysNew>$([System.Text.RegularExpressions.Regex]::Replace($(KeysText), 'const string (Current|Next) = "[^"]*"', 'static string $1 =&gt; $(Env)("SB_FLOW_$1") ?? ""'))</KeysNew>
+      <KeysNew>$([System.Text.RegularExpressions.Regex]::Replace($(KeysNew), '(\["0\.8\.22"\] = \("[^"]+"), \d+, "[0-9a-f]+"', '$1, long.Parse($(Env)("SB_FLOW_0822_SIZE") ?? "1"), $(Env)("SB_FLOW_0822_SHA") ?? ""'))</KeysNew>
+      <SignedText>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/../SystemBoost.App/Services/Update/Authenticode.cs'))</SignedText>
+      <SignedNew>$([System.Text.RegularExpressions.Regex]::Replace($(SignedText), 'const bool Enforced = false', 'static bool Enforced =&gt; $(Env)("SB_FLOW_SIGNED") == "1"'))</SignedNew>
+    </PropertyGroup>
+    <Error Condition="!$(KeysNew.Contains('SB_FLOW_Current')) Or !$(KeysNew.Contains('SB_FLOW_Next')) Or !$(KeysNew.Contains('SB_FLOW_0822_SHA')) Or !$(SignedNew.Contains('SB_FLOW_SIGNED'))" Text="UpdateKeys.cs or Authenticode.cs no longer has the lines this test replaces." />
+    <WriteLinesToFile File="$(IntermediateOutputPath)UpdateKeys.g.cs" Lines="#nullable enable;$([MSBuild]::Escape($(KeysNew)))" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <WriteLinesToFile File="$(IntermediateOutputPath)Authenticode.g.cs" Lines="#nullable enable;$([MSBuild]::Escape($(SignedNew)))" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <Compile Include="$(IntermediateOutputPath)UpdateKeys.g.cs;$(IntermediateOutputPath)Authenticode.g.cs" />
+    </ItemGroup>
+  </Target>
+</Project>

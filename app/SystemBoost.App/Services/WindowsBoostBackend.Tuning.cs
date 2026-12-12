@@ -144,6 +144,8 @@ public sealed partial class WindowsBoostBackend
             return "아래에서 값을 바꾼 뒤 켜 주세요 (바뀐 것 없음)";
         // any change of the power limit or the clocks, raised or lowered: the notice agreed to for this card (OcConsent)
         if (!OcConsent.Valid(gpu.Name)) return OverclockNotice.NotAgreed + " (바뀐 것 없음)";
+        // protection mode: never while a game with an anti-cheat runs (CompatFeatures, PcWideTuning)
+        if (GameCompat.GameCompatGuard.PcWideBlock(GameCompat.CompatFeature.Overclock) is { } running) return running + " (바뀐 것 없음)";
         var e = await _helper.EnsureAsync();
         if (e != null) return e;
         // on disk before anything changes, so a crash can still find its way back
@@ -292,6 +294,13 @@ public sealed partial class WindowsBoostBackend
         if (_measuring) return "이미 측정 중이에요";
         var game = RunningGames(ProcessNames());
         if (game == null) return "먼저 '내 게임'에 있는 게임을 실행하세요";
+        // the measurement counts frames by event tracing (FpsMeasurement), a session that sees every program: decided for
+        // this game and for the whole PC, before it starts and while it runs (WaitMeasuringAsync)
+        var path = _s.Games.FirstOrDefault(g => string.Equals(System.IO.Path.GetFileNameWithoutExtension(g), game, StringComparison.OrdinalIgnoreCase));
+        var target = new GameCompat.GameTarget(game + ".exe", path != null && System.IO.Path.IsPathRooted(path) ? path : null, null);
+        string? Blocked() => GameCompat.GameCompatGuard.Decide(GameCompat.CompatFeature.FpsMeasurement, target) is { Allowed: false } rule
+            ? rule.Reason : GameCompat.GameCompatGuard.PcWideBlock(GameCompat.CompatFeature.FpsMeasurement);
+        if (await Task.Run(Blocked) is { } no) return "측정하지 않았어요: " + no;
         var e = await _helper.EnsureAsync();
         if (e != null) return e;
         var (ok, data) = await _helper.CallAsync("fps.start");
@@ -307,13 +316,14 @@ public sealed partial class WindowsBoostBackend
                 var note = CannotMeasure(id);
                 if (note != null) { results.Add(new ProfileResult { Feature = id, Note = note }); continue; }
                 progress($"{game}: {title} 비교 중…");
-                var r = await CompareAsync(id, game, title, progress);
+                var r = await CompareAsync(id, game, title, progress, Blocked);
                 if (r == null) return "프레임을 재지 못했어요. 게임을 맨 앞에 두고 다시 해 주세요 (저장한 것 없음)";
                 results.Add(r);
             }
             _s.GameProfiles[game] = new GameProfile { MeasuredAt = DateTime.Now, Results = results };
             return $"{game}: 측정을 마쳤어요. 효과가 확인된 항목 {results.Count(r => r.Keep)}개";
         }
+        catch (GameBlockedException b) { return "측정을 멈췄어요 (저장한 것 없음): " + b.Message; }   // finally: the session ends, the items go back
         catch (OperationCanceledException) { return "측정을 멈췄어요 (저장한 것 없음)"; }
         finally
         {
@@ -335,8 +345,22 @@ public sealed partial class WindowsBoostBackend
         }
     }
 
+    private sealed class GameBlockedException : Exception { public GameBlockedException(string why) : base(why) { } }
+
+    /// Waits while protection mode keeps allowing the measurement, looked at as often as frame generation is.
+    private async Task WaitMeasuringAsync(int seconds, Func<string?> blocked)
+    {
+        var until = DateTime.UtcNow.AddSeconds(seconds);
+        while (until - DateTime.UtcNow is { Ticks: > 0 } left)
+        {
+            var step = TimeSpan.FromSeconds(GameCompat.GameCompatGuard.WatchSeconds);
+            await Task.Delay(left < step ? left : step, _stop.Token);
+            if (await Task.Run(blocked) is { } why) throw new GameBlockedException(why);
+        }
+    }
+
     // Off, on, on, off: a slow drift in the game hits both sides evenly.
-    private async Task<ProfileResult?> CompareAsync(string id, string game, string title, Action<string> progress)
+    private async Task<ProfileResult?> CompareAsync(string id, string game, string title, Action<string> progress, Func<string?> blocked)
     {
         var order = new[] { false, true, true, false };
         double[] avg = new double[order.Length], low = new double[order.Length];
@@ -346,9 +370,9 @@ public sealed partial class WindowsBoostBackend
             await _gate.WaitAsync();
             try { if (order[i]) await ActivateAsync(id); else await DeactivateAsync(id); }
             finally { _gate.Release(); }
-            await Task.Delay(TimeSpan.FromSeconds(MeasureSettleSeconds), _stop.Token);
+            await WaitMeasuringAsync(MeasureSettleSeconds, blocked);
             await _helper.CallAsync("fps.mark");
-            await Task.Delay(TimeSpan.FromSeconds(MeasureWindowSeconds), _stop.Token);
+            await WaitMeasuringAsync(MeasureWindowSeconds, blocked);
             var frame = await ReadFramesAsync(game);
             if (frame == null) return null;
             (avg[i], low[i]) = frame.Value;

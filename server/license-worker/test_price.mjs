@@ -248,7 +248,7 @@ assert.ok((await adm("/log")).log.some(l => l.action === "가격 변경 안내 �
 clock = T0;
 r = await postJ("/subscription/change", { key: keys[3], plan: "ultra_yearly" });
 assert.equal(r.http, 503, "live sales without seller details: " + JSON.stringify(r));   // index.js sellerBlocked
-kv.set("config:support", JSON.stringify({ seller: { name: "Test Seller", rep: "Test Rep", address: "Test Address 1", bizNo: "000-00-00000", mailOrderNo: "2026-Test-0000", email: "seller@example.com", phone: "000-0000-0000" } }));
+kv.set("config:support", JSON.stringify({ seller: { name: "Test Seller", rep: "Test Rep", address: "Test Address 1", bizNo: "123-45-67891", mailOrderNo: "2026-Test-0000", email: "seller@example.com", phone: "02-0000-0000" } }));
 r = await postJ("/subscription/change", { key: keys[3], plan: "ultra_yearly" });
 assert.deepEqual([r.http, r.plan], [200, "ultra_yearly"]);
 assert.deepEqual(ls.pop(), { method: "PATCH", sub: "3", body: { data: { type: "subscriptions", id: "3", attributes: { variant_id: 202 } } } });

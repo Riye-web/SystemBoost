@@ -19,6 +19,7 @@ public sealed class NoticesDialog : Window
         Title = "오픈소스 라이선스 전문";
         Icon = new WindowIcon(AssetLoader.Open(new Uri("avares://SystemBoost/Assets/SystemBoost.ico")));
         Width = 780; Height = 640;
+        Ui.FitScreen(this);
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         // About 5,400 lines: only the lines on screen are laid out, a text box would stall.
         var lines = File.ReadAllLines(path).Select(l => l.Length == 0 ? " " : l).ToList();

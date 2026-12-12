@@ -1,0 +1,18 @@
+<!-- The engine's stdout lines read by the app's own code (FrameGenEngine.cs, FgBenchProtocol.cs).
+     See Program.cs for how to run it. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- another app tree: -p:AppProject=PATH -p:Tfm=net10.0 (e.g. the 0.9 release candidate) -->
+    <Tfm Condition="'$(Tfm)' == ''">net8.0</Tfm>
+    <TargetFramework>$(Tfm)</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+  </PropertyGroup>
+  <PropertyGroup>
+    <AppProject Condition="'$(AppProject)' == ''">..\..\..\..\app\SystemBoost.App\SystemBoost.App.csproj</AppProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(AppProject)" />
+  </ItemGroup>
+</Project>

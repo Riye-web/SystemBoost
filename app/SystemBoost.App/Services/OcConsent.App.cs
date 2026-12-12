@@ -40,6 +40,13 @@ public static partial class OcConsent
     public static async Task<bool> EnsureAsync(Window owner, string gpuName, bool fromPreset, string? reason)
     {
         Problem = null;
+        // protection mode first: no overclocking, undervolting or power limit while a game with an anti-cheat runs,
+        // whatever the consent (CompatFeatures, PcWideTuning)
+        if (GameCompat.GameCompatGuard.PcWideBlock(GameCompat.CompatFeature.Overclock) is { } running)
+        {
+            Problem = running;
+            return false;
+        }
         var need = Needs(Store.Load(), gpuName, fromPreset);
         if (need == ConsentNeed.None) return true;
         if (!await new OverclockConsentDialog(ask: true, reason ?? WhyAgain(need)).ShowDialog<bool>(owner)) return false;

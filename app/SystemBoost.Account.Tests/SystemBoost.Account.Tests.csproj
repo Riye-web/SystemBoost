@@ -3,7 +3,7 @@
        "dotnet run (project app/SystemBoost.Account.Tests, configuration Release)": prints "N passed, M failed", exit 1 on a failure. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <LangVersion>latest</LangVersion>
     <ImplicitUsings>disable</ImplicitUsings>
@@ -17,5 +17,13 @@
     <Compile Include="..\SystemBoost.App\Services\QrCode.cs" Link="App\QrCode.cs" />
     <Compile Include="..\SystemBoost.App\Services\SellerInfo.cs" Link="App\SellerInfo.cs" />
     <Compile Include="..\SystemBoost.App\Services\Lang.cs" Link="App\Lang.cs" />
+    <Compile Include="..\SystemBoost.App\Services\PayStatus.cs" Link="App\PayStatus.cs" />
+    <Compile Include="..\SystemBoost.App\Services\SalesState.cs" Link="App\SalesState.cs" />
+    <Compile Include="..\SystemBoost.App\Services\KeyStopped.cs" Link="App\KeyStopped.cs" />
+    <Compile Include="..\SystemBoost.App\Services\WebLink.cs" Link="App\WebLink.cs" />
+    <Compile Include="..\SystemBoost.App\Services\LicenseKey.cs" Link="App\LicenseKey.cs" />
+    <Compile Include="..\SystemBoost.App\Services\Plans\PlanRules.cs" Link="App\PlanRules.cs" />
+    <Compile Include="..\SystemBoost.App\Services\ShortcutTarget.cs" Link="App\ShortcutTarget.cs" />
+    <Compile Include="..\SystemBoost.App\Services\PurchaseTerms.cs" Link="App\PurchaseTerms.cs" />
   </ItemGroup>
 </Project>

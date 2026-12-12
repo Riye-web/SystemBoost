@@ -1,7 +1,7 @@
 // Security checks for member accounts (owner's spec section 6, and accounts v2 in section 11), on real Postgres (PGlite) with Supabase's roles and
 // default grants recreated, behind a stand-in for PostgREST that maps each key to the role Supabase gives it.
 // Made-up keys and passwords only; nothing leaves this process.
-//   node test_accounts_security.mjs        (PGlite: npm i --no-save @electric-sql/pglite)
+//   node test_accounts_security.mjs        (PGlite: npm ci --ignore-scripts)
 // What PGlite cannot show: PostgREST itself (how it turns a key or JWT into a role, which schemas it exposes),
 // Supabase's real grants on the live project, and whether the live project runs this SQL at all.
 import assert from "node:assert/strict";

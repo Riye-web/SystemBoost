@@ -37,8 +37,7 @@ signatures exactly; a part may add members, never rename or remove.
 - Don't run any benchmark, GPU load, the app's GUI or anything that changes the PC on this machine: the owner is
   playing a game. Build and run unit tests only (below-normal priority). Say what stayed unverified.
 - No secrets in code or commits. Before each commit: `powershell -NoProfile -ExecutionPolicy Bypass -File
-  C:\Users\eunin\AppData\Local\Temp\claude\e511019207cd9ca4\a7f14f69-0142-4125-8048-317c583da6bf\scratchpad\scan_cached.ps1 -Repo <worktree>`
-  (must print "secret scan clean"). Commit on your branch only; never push, tag, merge into other branches or touch main.
+  build\windows\prerelease_check.ps1 -Only secrets` (must pass). Commit on your branch only; never push, tag, merge into other branches or touch main.
   Commit message ends with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`; write the message to a file without
   BOM and use `git commit -F`. Unset GITHUB_TOKEN / GH_TOKEN for git.
 - Never kill SystemBoost or games by name. Don't create C:\tmp.
@@ -66,8 +65,9 @@ Order on the page: tips that need the user (display refresh, RAM), frame generat
 - Frame generation (Ultra has auto and 2-8x): from the bench at the display resolution. For output R = display refresh
   and multiplier m in {2,3,4,6,8}: source fps R/m must stay ≥ 30 (below that the added delay grows: FrameGenViewModel
   notes 113 ms under 20 fps); GPU cost per second = analyzeMs·R/m + genMs·R·(1−1/m) must stay ≤ 200 ms (20 % of the
-  GPU). Recommend Mode "auto", the largest MaxMul that fits, the best quality that fits (quality > balanced >
-  performance > low). Nothing fits: recommend leaving it off, with the measured cost. Integrated-only GPU: say so.
+  GPU). Recommend the largest multiplier that fits as a fixed Mode ("x2".."x8", MaxMul the same), and the best quality
+  that fits at it (quality > balanced > performance > low). Not "auto": the Windows engine (native/sbfe2) never picks
+  a multiplier, its auto is the last one chosen (x2 at first). Nothing fits: recommend leaving it off, with the measured cost. Integrated-only GPU: say so.
   Reason carries the measured ms and the resolution.
 - Boost items (BoostCatalog ids; Applicable only when not already on in PcNow.BoostsOn; only ids that exist on Windows):
   sys.gamemode (Game Mode off → on), sys.dvr (Xbox background recording on → off), sys.focus, gpu.highperf (laptop

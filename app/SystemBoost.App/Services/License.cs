@@ -18,22 +18,7 @@ using System.Text.Json;
 
 namespace SystemBoost.App.Services;
 
-public enum PremiumFeature
-{
-    AutoAndHighMultiplier,   // auto, x3, x4 (x2 stays free)
-    UltraMultiplier,         // x6, x8
-    QualityMode,             // "quality" preset
-    DualGpu,                 // frame generation on another GPU
-    CpuLimit,                // resource sharing: hard CPU cap
-    PerGameProfiles,
-    Overclock,
-    StreamMode,              // Biz: streaming app first, notifications off while streaming
-    WorkMode,                // Biz: video calls and chosen work apps first
-    StartupApps,             // Biz: turn programs that start with Windows off and on
-    PcCheck,                 // Ultra: PC 맞춤 추천 (read the specs, measure, recommend, apply at once)
-}
-
-public sealed record LicenseInfo(string Plan, string Email, DateTime? Expires, string Source, string? Sub = null, DateTime? Issued = null);
+// PremiumFeature, PlanTier and which plan opens what: Services/Plans/PlanRules.cs.
 
 /// A key typed by hand: the key in the server's spelling, its id ("lic:" + Id on the server) and what it says.
 public sealed record TypedKey(string Key, string Id, LicenseInfo Info);
@@ -78,14 +63,10 @@ public static class License
     public static bool IsBiz { get { Load(); return KeyActive && _info!.Plan == "biz"; } }
     private static bool KeyActive => _info != null && (_info.Expires == null || _info.Expires > DateTime.UtcNow);
 
-    // Which plan opens a feature is decided here and the messages follow. Change the table in PremiumPage with it.
-    private static bool UltraOnly(PremiumFeature f) =>
-        f is PremiumFeature.UltraMultiplier or PremiumFeature.DualGpu or PremiumFeature.PerGameProfiles or PremiumFeature.Overclock
-          or PremiumFeature.PcCheck;
-    private static bool BizOnly(PremiumFeature f) =>
-        f is PremiumFeature.StreamMode or PremiumFeature.WorkMode or PremiumFeature.StartupApps;
-    public static bool Allowed(PremiumFeature f) => BizOnly(f) ? IsBiz : UltraOnly(f) ? IsUltra : IsPremium;
-    public static string PlanOf(PremiumFeature f) => BizOnly(f) ? "산업" : UltraOnly(f) ? "울트라" : "프로";
+    /// The plan in force now. Every gate asks Allowed, which asks PlanRules: one table for every plan.
+    public static PlanTier Tier => IsBiz ? PlanTier.Biz : IsUltra ? PlanTier.Ultra : IsPremium ? PlanTier.Pro : PlanTier.Free;
+    public static bool Allowed(PremiumFeature f) => PlanRules.Allowed(f, Tier);
+    public static string PlanOf(PremiumFeature f) => PlanRules.PlanOf(f);
 
     // Activation can happen on a background thread (order watcher, revocation check): UI handlers run on the UI thread.
     private static void RaiseChanged() => Avalonia.Threading.Dispatcher.UIThread.Post(() => Changed?.Invoke());
@@ -178,33 +159,8 @@ public static class License
         return info == null ? null : new TypedKey(key, IdOf(key), info);
     }
 
-    private static LicenseInfo? Verify(string key, out string error, bool allowExpired = false)
-    {
-        error = "";
-        if (string.IsNullOrEmpty(PublicKeyB64)) { error = "아직 결제 연동 전이라 키를 확인할 수 없어요"; return null; }
-        var parts = key.Split('.');
-        if (parts.Length != 2) { error = "키 형식이 맞지 않아요"; return null; }
-        byte[] payload, sig;
-        try { payload = B64Url(parts[0]); sig = B64Url(parts[1]); }
-        catch (FormatException) { error = "키 형식이 맞지 않아요"; return null; }
-        using var ec = ECDsa.Create();
-        ec.ImportSubjectPublicKeyInfo(Convert.FromBase64String(PublicKeyB64), out _);
-        if (!ec.VerifyData(payload, sig, HashAlgorithmName.SHA256)) { error = "올바른 키가 아니에요"; return null; }
-        using var doc = JsonDocument.Parse(Encoding.UTF8.GetString(payload));
-        var r = doc.RootElement;
-        DateTime? exp = r.TryGetProperty("expires", out var e) && e.ValueKind == JsonValueKind.String ? DateTime.Parse(e.GetString()!).ToUniversalTime() : null;
-        if (!allowExpired && exp != null && exp < DateTime.UtcNow)
-        {
-            error = r.TryGetProperty("sub", out var s0) && s0.ValueKind == JsonValueKind.String
-                ? "기간이 끝난 카드 구독 키예요. 구독이 이어지고 있다면 '등록'을 누를 때 새 키를 받아 와요"
-                : "기간이 끝난 키예요. '★ 플랜'에서 새로 구매하세요";
-            return null;
-        }
-        DateTime? issued = r.TryGetProperty("issued", out var i) && i.ValueKind == JsonValueKind.String && DateTime.TryParse(i.GetString(),
-                               System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal, out var at) ? at : null;
-        return new LicenseInfo(r.GetProperty("plan").GetString() ?? "premium", r.TryGetProperty("email", out var m) ? m.GetString() ?? "" : "", exp, "key",
-                               r.TryGetProperty("sub", out var sb) ? sb.GetString() : null, issued);
-    }
+    private static LicenseInfo? Verify(string key, out string error, bool allowExpired = false) =>
+        LicenseKey.Verify(key, PublicKeyB64, DateTime.UtcNow, out error, allowExpired);
 
     /// The key registered on this PC as it is stored, for the server calls that need the signed key itself
     /// (the subscription portal). Null without one.
@@ -226,32 +182,26 @@ public static class License
     // No payment link on the server = buy button stays "결제 준비 중" and no key can come out.
     public static bool ServerConfigured => !ServerUrl.Contains("YOUR-SUBDOMAIN");
 
-    /// Plans that can be bought right now, per payment method:
-    ///   "card"   = card checkout (Lemon Squeezy); monthly/yearly save the card and renew automatically,
-    ///              the key is issued automatically when the payment is verified
-    ///   "manual" = the seller's own payment link (bank transfer etc.); the seller approves
-    /// Both empty = sales not open yet, or offline.
-    public static async System.Threading.Tasks.Task<(bool reachable, System.Collections.Generic.Dictionary<string, System.Collections.Generic.HashSet<string>> methods)> GetShopStatusAsync()
+    /// What can be bought right now (SalesState): "manual" = the seller's own payment link, the seller approves;
+    /// "card" = the card checkout, which renews by itself. Unknown (nothing open) when the server does not say.
+    public static async System.Threading.Tasks.Task<SalesState> GetSalesStateAsync()
     {
-        var methods = new System.Collections.Generic.Dictionary<string, System.Collections.Generic.HashSet<string>> { ["card"] = new(), ["manual"] = new() };
-        if (!ServerConfigured) return (false, methods);
+        if (!ServerConfigured) return SalesState.Unknown;
         try
         {
             using var doc = JsonDocument.Parse(await Http.GetStringAsync($"{ServerUrl}/status"));
-            if (doc.RootElement.TryGetProperty("methods", out var ms) && ms.ValueKind == JsonValueKind.Object)
-                foreach (var m in ms.EnumerateObject())
-                    if (methods.TryGetValue(m.Name, out var set) && m.Value.ValueKind == JsonValueKind.Array)
-                        foreach (var p in m.Value.EnumerateArray()) if (p.GetString() is string name) set.Add(name);
-            return (true, methods);
+            return SalesState.Parse(doc.RootElement);
         }
-        catch (Exception) { return (false, methods); }
+        catch (System.Net.Http.HttpRequestException e) when (e.StatusCode != null) { return SalesState.Unsaid; }   // reached, but no answer to use
+        catch (JsonException) { return SalesState.Unsaid; }
+        catch (Exception) { return SalesState.Unknown; }
     }
 
     /// Status "paid" = the buyer said they paid and the seller is checking. PaidAt: when "결제했어요" was pressed (the
     /// seller usually answers soon after, so polling is quick again for a while). Extends: the end of the key this PC
     /// held, when the server noted the order as its extension (기간 연장).
     public sealed record PendingOrder(string Code, string Plan, DateTime Created, string Url = "", string Method = "manual", string Status = "requested",
-                                      bool Ticket = false, DateTime? PaidAt = null, DateTime? Extends = null);
+                                      bool Ticket = false, DateTime? PaidAt = null, DateTime? Extends = null, string Price = "");
     /// An order the app no longer polls (cancelled here, or past OrderWait): asked again when the plan page opens, so a
     /// late approval still reaches this PC.
     public sealed record StoppedOrder(string Code, string Plan, DateTime Stopped, DateTime Checked);
@@ -437,16 +387,23 @@ public static class License
 
     /// Said wherever a card subscription key is taken off this PC: the subscription is billed until it is cancelled, and
     /// the app's cancel button ('고객센터 → 구독 관리') needs the subscription key on this PC.
-    public const string SubscriptionGoesOn = "카드 구독은 키를 해제하거나 바꿔도 해지되지 않고 계속 결제돼요. 그만 쓰려면 먼저 '고객센터 → 구독 관리'에서 해지하세요. 결제 메일의 구독 관리 링크로도 해지할 수 있어요.";
+    public const string SubscriptionGoesOn = "카드 구독은 키를 해제하거나 바꿔도 해지되지 않고 계속 결제돼요. 그만 쓰려면 먼저 '고객센터 → 구독 관리'에서 해지하세요. 결제할 때 안내한 구독 관리 페이지에서도 해지할 수 있어요.";
 
     /// The order code a key arrived for in this session (KeyDialog shows it: the buyer needs it to ask about the key).
     private static readonly System.Collections.Generic.Dictionary<string, string> ArrivedFor = new();
+    private static readonly System.Collections.Generic.Dictionary<string, string> ArrivedPrice = new();
     public static string? OrderOf(string key) { lock (ArrivedFor) return ArrivedFor.TryGetValue(Canonical(key), out var c) ? c : null; }
+    /// The price the app showed when that order was made here; null for an order made elsewhere or before 0.9.0.
+    public static string? PriceOf(string key) { lock (ArrivedFor) return ArrivedPrice.TryGetValue(Canonical(key), out var p) ? p : null; }
 
     // A key for an order: registered here unless that would lose the key this PC has; then the popup asks.
-    private static void Deliver(string code, string key, System.Collections.Generic.List<string> keys)
+    private static void Deliver(string code, string key, System.Collections.Generic.List<string> keys, string? price)
     {
-        lock (ArrivedFor) ArrivedFor[Canonical(key)] = code;
+        lock (ArrivedFor)
+        {
+            ArrivedFor[Canonical(key)] = code;
+            if (!string.IsNullOrEmpty(price)) ArrivedPrice[Canonical(key)] = price;
+        }
         var lose = WouldReplace(key, keys.Count > 1);
         var err = lose == null ? Activate(key, "paid") : KeptText(lose);
         Avalonia.Threading.Dispatcher.UIThread.Post(() => KeyArrived?.Invoke(key, err, keys.ToArray()));
@@ -513,7 +470,7 @@ public static class License
         }
     }
 
-    public const string ChangeInPortal = "지금은 앱에서 플랜을 바꿀 수 없어요. '고객센터 → 구독 관리'나 결제 메일의 구독 관리 링크에서 플랜을 바꿔 주세요. 새로 결제하면 구독이 두 개가 돼요.";
+    public const string ChangeInPortal = "지금은 앱에서 플랜을 바꿀 수 없어요. '고객센터 → 구독 관리'나 결제할 때 안내한 구독 관리 페이지에서 플랜을 바꿔 주세요. 새로 결제하면 구독이 두 개가 돼요.";
 
     /// Switches this PC's card subscription to `plan` (tier and period) at the card payment service. Null when it was
     /// asked (the new key follows by itself within minutes), else a message.
@@ -571,8 +528,9 @@ public static class License
     public static DateTime? ExtendsFrom(string plan, string method) => KeyToExtend(plan, method) != null ? Info?.Expires : null;
 
     /// Gets an order code + the payment link for a plan. error is a message for the user. An order that is already
-    /// waiting stays in the list (PendingOrders): a new order never replaces it.
-    public static async System.Threading.Tasks.Task<(string? code, string? url, string? error)> CreateOrderAsync(string plan, string method, bool ticket = false)
+    /// waiting stays in the list (PendingOrders): a new order never replaces it. price: as the page shows it, kept for
+    /// the purchase confirmation.
+    public static async System.Threading.Tasks.Task<(string? code, string? url, string? error)> CreateOrderAsync(string plan, string method, bool ticket = false, string price = "")
     {
         if (!ServerConfigured) return (null, null, "결제 준비 중이에요. 결제가 열리면 여기서 바로 살 수 있어요.");
         if (method == "card" && SubscriptionActive) return (null, null, "카드 구독을 쓰는 중이에요. 새로 결제하지 말고 지금 구독의 플랜을 바꿔 주세요.");
@@ -584,7 +542,7 @@ public static class License
             if (KeyToExtend(plan, method) is { } held)   // the key is a secret: in the body, never in the address
                 req.Content = new System.Net.Http.StringContent(JsonSerializer.Serialize(new { key = held }), Encoding.UTF8, "application/json");
             var r = await Http.SendAsync(req);
-            if ((int)r.StatusCode == 503) return (null, null, "이 플랜은 아직 결제 준비 중이에요.");
+            if ((int)r.StatusCode == 503) return (null, null, "지금은 이 플랜을 살 수 없어요. 이 화면을 다시 열면 판매 상태를 새로 확인해요.");
             if ((int)r.StatusCode == 429) return (null, null, "주문이 많아요. 잠시 뒤 다시 시도하세요.");
             if (ticket && (int)r.StatusCode == 409)
                 return (null, null, (await r.Content.ReadAsStringAsync()).Contains("ticket link")
@@ -597,7 +555,7 @@ public static class License
             var serverMethod = doc.RootElement.TryGetProperty("method", out var m) ? m.GetString() ?? "manual" : "manual";
             DateTime? extends = doc.RootElement.TryGetProperty("extends", out var x) && x.ValueKind == JsonValueKind.String &&
                                 DateTime.TryParse(x.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out var xe) ? xe : null;
-            AddPending(new PendingOrder(code, plan, DateTime.UtcNow, url ?? "", serverMethod, Ticket: ticket, Extends: extends));
+            AddPending(new PendingOrder(code, plan, DateTime.UtcNow, url ?? "", serverMethod, Ticket: ticket, Extends: extends, Price: price));
             return (code, url, null);
         }
         catch (Exception) { return (null, null, "결제 서버에 연결하지 못했어요. 인터넷 연결을 확인하세요."); }
@@ -675,8 +633,9 @@ public static class License
                 if (doc.RootElement.TryGetProperty("keys", out var ks) && ks.ValueKind == JsonValueKind.Array)
                     foreach (var k in ks.EnumerateArray()) if (k.GetString() is { Length: > 0 } one) keys.Add(one);
                 if (!keys.Contains(key)) keys.Insert(0, key);
+                var price = PendingOrders.FirstOrDefault(o => o.Code == code)?.Price;
                 ForgetPending(code, keep: false);
-                Deliver(code, key, keys);
+                Deliver(code, key, keys, price);
                 return (Poll.Ready, null);
             }
             if (st == "rejected")
@@ -839,11 +798,9 @@ public static class License
                     foreach (var id in KeyIds(current))   // the key as issued, then the same key with its twin signature
                     {
                         using var doc = JsonDocument.Parse(await Http.GetStringAsync($"{ServerUrl}/check?id={id}"));
-                        if (doc.RootElement.TryGetProperty("revoked", out var rv) && rv.ValueKind == JsonValueKind.True)
+                        if (LicenseKey.Revoked(doc.RootElement))
                         {
-                            Notice = Info?.Sub != null
-                                ? "이 기기의 라이선스 키가 판매자에 의해 해제됐어요(환불 또는 키 공유). 카드 구독이 해지됐는지는 결제 메일의 구독 관리 링크에서 확인할 수 있어요. 문의는 고객센터 '문의하기'로 보내 주세요."
-                                : "이 기기의 라이선스 키가 판매자에 의해 해제됐어요(환불 또는 키 공유). 문의는 고객센터 '문의하기'로 보내 주세요.";
+                            Notice = KeyStopped.Message(subscription: Info?.Sub != null);
                             Deactivate();
                             return;
                         }
@@ -915,6 +872,21 @@ public static class License
         catch (Exception) { return null; }
     }
 
+    /// The payment-layer subscription of this PC's key (next charge, state, self-service links), or null (no such
+    /// subscription, offline, an older server). The key goes in the body; nothing about cards is asked or shown.
+    public static async System.Threading.Tasks.Task<PayStatus?> GetPayStatusAsync()
+    {
+        if (!ServerConfigured || KeyText() is not { } raw) return null;
+        try
+        {
+            using var r = await PostJsonAsync("/pay/subscription", new { key = Canonical(raw) });
+            if (!r.IsSuccessStatusCode) return null;
+            using var doc = JsonDocument.Parse(await r.Content.ReadAsStringAsync());
+            return PayStatus.Parse(doc.RootElement);
+        }
+        catch (Exception) { return null; }
+    }
+
     /// Records the subscriber's answer. Returns null on success, else a message.
     public static async System.Threading.Tasks.Task<string?> ChoosePriceAsync(string id, bool agree)
     {
@@ -930,11 +902,7 @@ public static class License
     private static System.Threading.Tasks.Task<System.Net.Http.HttpResponseMessage> PostJsonAsync(string path, object body) =>
         Http.PostAsync($"{ServerUrl}{path}", new System.Net.Http.StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json"));
 
-    private static byte[] B64Url(string s)
-    {
-        s = s.Replace('-', '+').Replace('_', '/');
-        return Convert.FromBase64String(s.PadRight(s.Length + (4 - s.Length % 4) % 4, '='));
-    }
+    private static byte[] B64Url(string s) => LicenseKey.B64Url(s);
     private static string B64UrlEncode(byte[] b) => Convert.ToBase64String(b).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
     // The revocation list (/check) and the server's key registry name a key by the first 16 hex of SHA-256 of

@@ -367,12 +367,13 @@ public sealed class PcCheckRunner
     private const string FgApplied = "프레임 생성 화면을 바꿨어요: {0}";
     private const string FgNotSaved = "저장하지 못해서 앱을 다시 켜면 기본값으로 시작해요 ({0})";
 
-    /// "자동 · 최대 4배 · 균형": the names the FrameGen page shows.
+    /// "4배 · 균형": the names the FrameGen page shows. Auto's ceiling is a setting of the macOS engine only; on Windows
+    /// auto is the last multiplier chosen (x2 at first), so no ceiling is named.
     public static string Describe(FgChoice c)
     {
         var mode = c.Mode switch { "auto" => "자동", "off" => "끄기", var m when m.StartsWith('x') => m[1..] + "배", var m => m };
         var quality = c.Quality switch { "low" => "저사양", "performance" => "성능", "quality" => "품질", _ => "균형" };
-        return c.Mode == "auto" ? $"{mode} · 최대 {c.MaxMul}배 · {quality}" : $"{mode} · {quality}";
+        return c.Mode == "auto" && !OperatingSystem.IsWindows() ? $"{mode} · 최대 {c.MaxMul}배 · {quality}" : $"{mode} · {quality}";
     }
 
     // ------------------------------------------------------------ undo

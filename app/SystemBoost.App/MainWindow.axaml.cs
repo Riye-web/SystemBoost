@@ -31,12 +31,16 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        Ui.FitScreen(this);
         AddNav("◎   대시보드", "dash", () => new DashboardPage(_frameGen, _backend, Go));
         if (OperatingSystem.IsWindows() && _backend is WindowsBoostBackend pcCheck)   // checked again inside: CA1416 does not see into the lambda
             AddNav("✦   맞춤 추천", "pccheck", () => OperatingSystem.IsWindows() ? new PcCheckPage(pcCheck, _frameGen, this) : new Control());
         if (BoostCatalog.CategoryAvailable(BoostCategory.GameBoost))
             AddNav("🚀   게임 부스트", "boost", () => new BoostPage(BoostCategory.GameBoost, "게임 부스트", _backend));
         AddNav("▣   프레임 생성", "fg", () => new FrameGenPage(_frameGen));
+        if (OperatingSystem.IsWindows())   // the Mac engine has no frame gap lists (--frame-times)
+            AddNav("◉   실제 게임 측정", "measure", () => new MeasurePage(_frameGen));
+        AddNav("⛨   호환성 검사", "compat", () => new CompatCheckPage());   // every plan, no purchase needed
         AddNav("◔   자원 분배", "share", () => new ResourcePage(_resources));
         if (BoostCatalog.CategoryAvailable(BoostCategory.Ram))
             AddNav("▤   RAM 확보", "ram", () => new BoostPage(BoostCategory.Ram, "RAM 확보", _backend));
@@ -72,11 +76,19 @@ public partial class MainWindow : Window
             await new KeyDialog(key, err, keys).ShowDialog(this);
         };
         Go("fg");
+        StartCompatUpdates();
         if (OperatingSystem.IsWindows() && _backend is WindowsBoostBackend win)
         {
             _ = win.StartAsync();
             FpsOverlay.Init(win, _frameGen);   // FPS in a corner of the screen, if it was left on
         }
+    }
+
+    /// The signed compatibility list: checked after the licence agreement, then at most daily (CompatUpdater).
+    private static async void StartCompatUpdates()
+    {
+        try { await Eula.WhenAccepted; Services.GameCompat.CompatUpdater.Start(); }
+        catch (Exception) { }
     }
 
     private bool _plansOpen;
@@ -150,7 +162,7 @@ public partial class MainWindow : Window
     {
         PlanTitle.Text = License.IsBiz ? "산업 ★" : License.IsUltra ? "울트라 ★" : License.IsPremium ? "프로 ★" : "무료";
         PlanText.Text = PlanStatus.Rank >= PlanStatus.TopRank ? "모든 기능 사용 중"
-                      : License.IsUltra ? "울트라 기능 사용 중" : License.IsPremium ? "프로 기능 사용 중" : "누르면 플랜 업그레이드";
+                      : License.IsUltra ? "울트라 기능 사용 중" : License.IsPremium ? "프로 기능 사용 중" : "누르면 플랜 비교";
     }
 
     // What the usage statistics report about this moment.

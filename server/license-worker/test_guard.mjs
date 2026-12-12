@@ -6,6 +6,7 @@
 //   node test_guard.mjs
 import assert from "node:assert/strict";
 import { createHash, createHmac, generateKeyPairSync } from "node:crypto";
+import { SELLER_SET } from "./fake_seller.mjs";
 import worker from "./src/index.js";
 import { LIMITS, bucket48, ipBucket } from "./src/support.js";
 import { GUARD } from "./src/stats.js";
@@ -14,6 +15,7 @@ import { ADMIN_HTML } from "./src/admin_page.js";
 
 // ---- fake KV
 const kv = new Map(), md = new Map();
+kv.set("config:support", SELLER_SET);   // without the seller's details nothing is for sale
 const n = { reads: 0, writes: 0 };
 const fail = { put: false, get: false }, more = new Set();   // more: prefixes whose list pretends there is always more
 const env = {

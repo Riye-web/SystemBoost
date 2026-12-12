@@ -1,0 +1,8 @@
+{
+  "name": "systemboost-wrangler",
+  "description": "The Wrangler the release .cmd uses when none is installed on the PC. Install: npm ci --ignore-scripts",
+  "private": true,
+  "dependencies": {
+    "wrangler": "4.158.0"
+  }
+}

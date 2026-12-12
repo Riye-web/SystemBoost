@@ -73,7 +73,9 @@ public static class ResourceManagers
     public static HashSet<string> Games { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     public static bool IsProtected(string name) =>
-        Protected.Contains(name) || Games.Contains(name) || string.Equals(name, GameProcess, StringComparison.OrdinalIgnoreCase);
+        Protected.Contains(name) || Games.Contains(name) || string.Equals(name, GameProcess, StringComparison.OrdinalIgnoreCase) ||
+        GameCompat.GameCompatGuard.IsGameOrAntiCheatProcess(name) ||   // the compatibility list's anti-cheats and games
+        GameCompat.UnknownAntiCheat.IsProgram(name, null);             // one the list does not name; LooksLikeGame also reads its file's details
 
     public static string? ProcessOfWindow(GameWindow w)
     {
@@ -87,11 +89,14 @@ public static class ResourceManagers
         catch (Exception) { return null; }
     }
 
+    /// Full program paths of the games on the boost page (protection mode looks next to them for anti-cheat files).
+    public static IReadOnlyList<string> GamePaths { get; set; } = Array.Empty<string>();
+
     /// Folders of the games on the boost page, each ending in a backslash.
     public static List<string> GameFolders { get; set; } = new();
 
     /// True for a game or anything that may belong to one: the games on the boost page and
-    /// what lives next to them, anti-cheat programs, whatever covers a whole screen, programs
+    /// what lives next to them, anti-cheat programs (listed, or calling themselves one in their file's details), whatever covers a whole screen, programs
     /// in the folders game stores install into, and every game Windows itself has recognised
     /// (Game Bar's list). Such a process is never opened with a right that could change it.
     /// Finding out reads only its path, which Task Manager reads too.
@@ -109,6 +114,7 @@ public static class ResourceManagers
         if (path == null) return true;   // even its path is closed to us: leave it alone
         if (GameFolderMarks.Any(m => path.Contains(m, StringComparison.OrdinalIgnoreCase))) return true;
         if (GameFolders.Any(f => path.StartsWith(f, StringComparison.OrdinalIgnoreCase))) return true;
+        if (GameCompat.UnknownAntiCheat.IsProgram(null, path)) return true;
         return KnownGames().Contains(path);
     }
 
@@ -248,17 +254,9 @@ public static class ResourceManagers
 
     // Never touch these (system, the game we capture, ourselves, anti-cheat programs).
     /// Game security (anti-cheat) programs: never changed, and their autostart is never turned off.
-    public static readonly HashSet<string> AntiCheat = new(StringComparer.OrdinalIgnoreCase)
-    {
-        // anti-cheat: Easy Anti-Cheat, BattlEye, Vanguard, FACEIT, ESEA, EA, PunkBuster
-        "EasyAntiCheat", "EasyAntiCheat_EOS", "EasyAntiCheat_Setup", "start_protected_game", "BEService", "BEService_x64",
-        "vgc", "vgtray", "vgm", "FACEITClient", "faceit", "FACEITService", "ESEAClient",
-        "EAAntiCheat.GameService", "EAAntiCheat.GameServiceLauncher", "PnkBstrA", "PnkBstrB",
-        // nProtect GameGuard, XIGNCODE3, Nexon BlackCipher, Tencent ACE, NetEase
-        "GameMon", "GameMon.des", "GameMon64", "GameMon64.des", "GameGuard.des", "npggNT.des",
-        "xcoronahost.xem", "xxd-0.xem", "x3.xem", "BlackCipher.aes", "BlackCipher64.aes", "BlackCall.aes", "BlackCall64.aes",
-        "SGuard64", "SGuardSvc64", "ACE-Tray", "NeacClient",
-    };
+    /// The names come from the compatibility list's antiCheats[].processes (Assets/game-compat.json), the same list
+    /// protection mode detects with; app/SystemBoost.GameCompat.Tests checks it still holds every earlier name.
+    public static readonly HashSet<string> AntiCheat = GameCompat.AntiCheatNames.FromJson(GameCompat.GameCompatGuard.ShippedJson());
 
     public static readonly HashSet<string> Protected = new(new[]
     {
@@ -738,6 +736,31 @@ internal sealed class GpuCounters : IDisposable
         }
         catch (Exception) { }
         return byPid;
+    }
+
+    /// The busiest GPU's 3D engine use in percent, all processes together (Task Manager's GPU figure for that
+    /// adapter). Null when nothing could be read. The first reading of a new counter is 0.
+    public double? ReadBusiest3D()
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        var byAdapter = new Dictionary<string, double>();
+        try
+        {
+            foreach (var inst in _cat.GetInstanceNames())
+            {
+                if (!inst.Contains("engtype_3D")) continue;
+                int l = inst.IndexOf("luid_", StringComparison.Ordinal), p = inst.IndexOf("_phys", StringComparison.Ordinal);
+                if (l < 0 || p < l) continue;
+                if (!_counters.TryGetValue(inst, out var c))
+                    _counters[inst] = c = new PerformanceCounter("GPU Engine", "Utilization Percentage", inst, true);
+                float v;
+                try { v = c.NextValue(); } catch (Exception) { continue; }
+                var luid = inst[l..p];
+                byAdapter[luid] = byAdapter.GetValueOrDefault(luid) + v;
+            }
+        }
+        catch (Exception) { return null; }
+        return byAdapter.Count == 0 ? null : Math.Clamp(byAdapter.Values.Max(), 0, 100);
     }
 
     public void Dispose()

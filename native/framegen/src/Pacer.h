@@ -185,7 +185,10 @@ public:
     double outputFps() const { return 1.0 / outputStep(); }
     double effectiveMultiplier() const { return outputFps() / sourceFps(); }
     double delayMs() const { return D_ * 1000.0; }                    // content -> screen
-    double addedLatencyMs() const { return (D_ - proc_) * 1000.0; }  // vs. showing B directly
+    // The label in the app, an estimate; the app's MeasureStats.EstimateAddedLatency is the same sum. Interpolation
+    // waits for the next source frame (waits), then come the GPU times the caller measured. Left out: the capture, the
+    // wait for the monitor, the pacing reserve in D, and everything before the game presents. Nothing is timed by it.
+    double addedLatencyMs(double processMs, bool waits) const { return (waits ? interval() * 1000.0 : 0.0) + processMs; }
     int divider() const { return divider_; }
     double vsync() const { return 1.0 / std::max(1.0, cfg_.refreshHz); }
 

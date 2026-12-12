@@ -33,11 +33,19 @@ public sealed partial class WindowsBoostBackend
         TuningPlan = License.PlanOf(PremiumFeature.Overclock),
         Choice = () => _s.AmdGpu,
         Consented = OcConsent.Valid,
+        // protection mode, with its own reason: never while a game with an anti-cheat runs
+        TuningBlocked = () => GameCompat.GameCompatGuard.PcWideBlock(GameCompat.CompatFeature.Overclock),
+        // the 3D settings are the driver's for every game: the game's own rule, then every other running game's
+        ProfileBlocked = exe => GameCompat.GameCompatGuard.PerGameBlock(GamePath(exe)) ?? GameCompat.GameCompatGuard.PcWideBlock(GameCompat.CompatFeature.PerGameSettings),
         AmdTermsOk = () => AmdTerms.Ok(DateTime.UtcNow),
         Log = Log,
         Notice = line => Notice?.Invoke(line),
         Changed = Publish,
     });
+
+    /// The full path of a game in '내 게임' by its program name, so anti-cheat files next to it count; else the name.
+    private string GamePath(string exe) =>
+        _s.Games.FirstOrDefault(g => string.Equals(Path.GetFileName(g), exe, StringComparison.OrdinalIgnoreCase)) ?? exe;
 
     private sealed class StateJournal : IGpuJournal
     {

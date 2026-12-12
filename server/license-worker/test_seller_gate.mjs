@@ -1,6 +1,6 @@
-// 0.8.14: nothing new is sold in live mode while the seller's details are incomplete (전자상거래법 seller disclosure).
-// /status offers no plan, /order, /checkout and a card plan change answer 503 {"error":"seller info"}; test mode is as
-// before; key checks, renewals, webhooks, an "I paid" note on an existing order, support and the seller's own approval
+// Nothing new is sold while the seller's details are incomplete (전자상거래법 seller disclosure), whatever the sales mode.
+// /status offers no plan and says preparing, /order, /checkout and a card plan change answer 503 {"error":"seller info"};
+// key checks, renewals, webhooks, an "I paid" note on an existing order, support and the seller's own approval
 // never look at it. The dashboard's GET /summary names the empty fields.
 // Fake KV, fake Stats object, fake Lemon Squeezy, signed webhooks: nothing leaves this machine.
 //   node test_seller_gate.mjs
@@ -55,7 +55,7 @@ const hook = async (event, data) => {
   const r = await call("/webhook/lemonsqueezy", { method: "POST", body: raw, headers: { "X-Signature": createHmac("sha256", SECRET).update(raw).digest("hex") } });
   return { http: r.status, ...(await r.json()) };
 };
-const FULL = { name: "Test Seller", rep: "Test Rep", address: "Test Address 1", bizNo: "000-00-00000", mailOrderNo: "2026-Test-0000", email: "seller@example.com", phone: "000-0000-0000", hours: "" };
+const FULL = { name: "Test Seller", rep: "Test Rep", address: "Test Address 1", bizNo: "123-45-67891", mailOrderNo: "2026-Test-0000", email: "seller@example.com", phone: "02-0000-0000", hours: "" };
 const setSeller = seller => adm("/support/config", { seller, refundDays: 7, faq: [] });
 const manual = plan => j(`/order?plan=${plan}&method=manual`, { method: "POST" });
 const card = plan => j(`/order?plan=${plan}&method=card`, { method: "POST" });
@@ -122,17 +122,57 @@ kv.delete("config:support");
 assert.deepEqual((await summary()).sellerMissing, ["name", "rep", "address", "bizNo", "mailOrderNo", "email", "phone"]);
 assert.deepEqual((await status()).methods, { card: [], manual: [] });
 
-// ------------------------------------------------------------ 3. test mode: unchanged, though the details are empty
-await adm("/sales-mode", { mode: "test" });
-s = await status();
-assert.equal(s.sales, "test");
-assert.ok(s.methods.manual.includes("yearly"), JSON.stringify(s));
-const tOrder = await manual("yearly");
-assert.equal(tOrder.http, 200, JSON.stringify(tOrder));
-assert.equal((await card("monthly")).http, 200);
-sm = await summary();
-assert.equal(sm.sellerBlocked, false, "test mode is not blocked");
-assert.equal(sm.sellerMissing.length, 7, "the dashboard still says what is missing");
+// ------------------------------------------------------------ 3. the other modes: a bank-transfer link takes real money in each
+for (const mode of ["test", "off"]) {
+  await adm("/sales-mode", { mode });
+  s = await status();
+  assert.deepEqual([s.sales, s.methods, s.state.code], [mode, { card: [], manual: [] }, "preparing"], JSON.stringify(s));
+  const n0 = [...kv.keys()].filter(k => k.startsWith("ord:")).length;
+  for (const r of [await manual("yearly"), await card("monthly"), await postJ("/subscription/change", { key: subKey, plan: "yearly" })]) assert.deepEqual([r.http, r.error], [503, "seller info"], mode);
+  assert.equal((await postJ("/pay/checkout", { plan: "yearly", kind: "once" })).http, 503, mode + ": payment companies");
+  assert.equal([...kv.keys()].filter(k => k.startsWith("ord:")).length, n0, mode + ": no order stored");
+  sm = await summary();
+  assert.deepEqual([sm.sellerBlocked, sm.sellerMissing.length], [true, 7], mode + ": the dashboard says so");
+}
+await setSeller(FULL);
+for (const mode of ["test", "off"]) { await adm("/sales-mode", { mode }); assert.equal((await manual("yearly")).http, 200, mode + ": complete details, sells"); }
+
+// ------------------------------------------------------------ 3b. 통신판매업: a number, or an exemption with its reason
+for (const [v, good] of [["2026-서울강남-01234", true], ["제2026-서울강남-01234호", true], ["신고 면제: 직전 연도 거래 50회 미만", true], ["신고 면제: 간이과세자", true],
+                         ["", false], ["  ", false], ["없음", false], ["면제", false], ["신고 면제", false], ["신고 면제:", false], ["신고 면제: 없", false], ["해당 없음", false], ["-", false]]) {
+  kv.set("config:support", JSON.stringify({ seller: { ...FULL, mailOrderNo: v } }));
+  assert.equal((await manual("yearly")).http, good ? 200 : 503, v || "(empty)");
+  assert.deepEqual((await summary()).sellerMissing, good ? [] : ["mailOrderNo"], v || "(empty)");
+  const saved = await setSeller({ ...FULL, mailOrderNo: v });
+  assert.equal(saved.http, good || !v.trim() ? 200 : 400, "saving " + v + ": " + JSON.stringify(saved).slice(0, 200));
+}
+const exempt = "신고 면제: 직전 연도 거래 50회 미만";
+await setSeller({ ...FULL, mailOrderNo: exempt });
+assert.equal((await j("/seller")).mailOrderNo, exempt, "buyers see it as entered: /seller");
+for (const p of ["/terms", "/help"]) if (p === "/terms") assert.ok((await (await call(p)).text()).includes(exempt), "buyers see it as entered: " + p);
+assert.equal((await j("/support/info")).seller.mailOrderNo, exempt, "and in the app");
+
+// ------------------------------------------------------------ 3c. every field: its format, never a placeholder
+// (all fields of the details that once opened sales: "준비 중", "-", "추후 입력", "없음")
+kv.set("config:support", JSON.stringify({ seller: { name: "준비 중", rep: "-", address: "추후 입력", bizNo: "없음", mailOrderNo: "준비 중", email: "a@b.kr", phone: "-" } }));
+assert.equal((await manual("yearly")).http, 503, "placeholders do not open sales");
+assert.deepEqual((await summary()).sellerMissing.sort(), ["address", "bizNo", "mailOrderNo", "name", "phone", "rep"]);
+for (const [f, v, good] of [
+  ["bizNo", "220-81-62517", true], ["bizNo", "2208162517", true], ["bizNo", "220-81-62518", false], ["bizNo", "000-00-00000", false], ["bizNo", "없음", false],
+  ["bizNo", "준비 중", false], ["bizNo", "123-45-678", false],
+  ["name", "준비 중", false], ["name", "미정", false], ["name", "라예", true], ["rep", "-", false], ["rep", "N/A", false], ["rep", "홍길동", true],
+  ["address", "추후 입력", false], ["address", "서울", false], ["address", "서울특별시 중구 세종대로 110", true], ["address", "주소 입력 예정입니다 1", false],
+  ["phone", "-", false], ["phone", "없음", false], ["phone", "000", false], ["phone", "02-123-4567", true], ["phone", "010-1234-5678", true], ["phone", "1588-1234", true],
+  ["email", "없음", false], ["email", "seller@", false], ["email", "a@b.kr", true],
+  ["mailOrderNo", "준비 중", false], ["mailOrderNo", "x", false], ["mailOrderNo", "2026-준비중-0000", false],
+]) {
+  kv.set("config:support", JSON.stringify({ seller: { ...FULL, [f]: v } }));
+  assert.equal((await manual("yearly")).http, good ? 200 : 503, f + " " + v);
+  assert.deepEqual((await summary()).sellerMissing, good ? [] : [f], f + " " + v);
+  const saved = await setSeller({ ...FULL, [f]: v });
+  assert.equal(saved.http, good ? 200 : 400, "saving " + f + " " + v + ": " + JSON.stringify(saved).slice(0, 200));
+}
+await setSeller(FULL);
 
 // ------------------------------------------------------------ 4. live again with every field: sales are open again
 await setSeller(FULL);

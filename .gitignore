@@ -4,10 +4,15 @@ keys/
 # build output
 dist/
 native/framegen/build/
+native/sbfe2/build/
 native/helper/build/
+tools/bench-scene/build/
 native/framegen-mac/.build/
 bin/
 obj/
 node_modules/
 .wrangler/
 __pycache__/
+# local build folders of the integration and release checks
+out-rc/
+out-*/

@@ -183,6 +183,19 @@ internal static partial class Program
             True(typeof(OverclockNotice).GetField("English") == null, "no English version of the notice");
         });
 
+        Test("the responsibility lines are Article 6-2(3) of the agreement, word for word", () =>
+        {
+            var dir = new DirectoryInfo(AppContext.BaseDirectory);
+            while (dir != null && !File.Exists(Path.Combine(dir.FullName, "app", "SystemBoost.App", "Assets", "eula.txt"))) dir = dir.Parent;
+            var lines = File.ReadAllLines(Path.Combine(dir!.FullName, "app", "SystemBoost.App", "Assets", "eula.txt"));
+            int at = Array.FindIndex(lines, l => l.StartsWith("## 제6조의2 "));
+            True(at >= 0, "Article 6-2");
+            var third = lines.Skip(at + 1).TakeWhile(l => !l.StartsWith("## ")).First(l => l.StartsWith("! 3. ") || l.StartsWith("3. "));
+            Eq(OverclockNotice.Responsibility + " " + OverclockNotice.Exclusion, third.TrimStart('!', ' ')["3. ".Length..].Trim(), "Article 6-2(3)");
+        });
+        Test("a consent to the earlier wording is asked again", () =>
+            Eq(ConsentNeed.OtherVersion, OcConsent.Needs(new[] { Rec(version: "2026-11-18") }, Card, fromPreset: false), "need"));
+
         // ---------------------------------------------------------------- the gate, over the pretend helper
         Test("gate: AMD tuning refused without a valid consent before any prompt; allowed with one", () => WithStore(async store =>
         {

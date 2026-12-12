@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Plans and status without a window, a helper or a licence key: which plan opens what (PlanRules, PlanMatrix),
+       what 호환성 검사 says this PC can use (PcSupport), and the state of sb_helper.exe (HelperProbe with fakes).
+       dotnet run -c Release; exit code 1 when a check fails. dotnet run -c Release with the argument "markdown" prints the free vs
+       paid comparison generated from the code. No NuGet packages: the linked files stay free of Avalonia and Windows calls. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <RootNamespace>SystemBoost.Plans.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../SystemBoost.App/Services/Plans/**/*.cs" Link="App/Plans/%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="../SystemBoost.App/Services/HelperStatus.cs" Link="App/HelperStatus.cs" />
+    <Compile Include="../SystemBoost.App/Services/Gpu/AmdBuild.cs" Link="App/AmdBuild.cs" />
+  </ItemGroup>
+</Project>

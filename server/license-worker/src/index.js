@@ -4,12 +4,21 @@ import { accountWeb, keysResend } from "./account_web.js";
 import { accountsV2Open } from "./accounts_gate.js";
 import { mailOn } from "./mail.js";
 import { announce } from "./announce.js";
+import { flagsAdmin, flagsPublic } from "./flags.js";
+import { compatAdmin, compatLatest } from "./compat.js";
 import { cleanPing } from "./stats.js";
 import { budgetNames, DEPOSIT_HOURS, DEPOSIT_WARN_HOURS, helpPage, ipBucket, LIMITS as SUPPORT_LIMITS, privacyPage, sellerGaps, sellerPublic, support, supportConfig, termsPage, supportAdmin, supportCounts, webhookRefund, webhookRefundSub } from "./support.js";
 import { ipTags, overIp } from "./iplimit.js";
 import { preorderAdmin, preorderPublic, preorderUnsubscribe } from "./preorder.js";
 import { purchaseNote } from "./purchase_note.js";
 import { alertOn, dueForReminder, paidText, reminderText, sellerAlert } from "./seller_alert.js";
+import { totpStep } from "./totp.js";
+import { metricsAdmin } from "./metrics.js";
+import { cancelSub as payCancelSub, getPay, getSub, isPaySub, mockOn, payAdmin, payMovePrice, payOpen, payRenewals, payRoute } from "./pay/core.js";
+import { KEEP_PAID, KEEP_UNPAID, orderPaidFor } from "./pay/util.js";
+import { PRICE_WON } from "./pay/prices.js";
+import { keepMark, keepRecord, keepTtl, sweepKeys } from "./key_keep.js";
+import { OVERRIDES, overrideBlocks, salesOverride, salesState } from "./sales_state.js";
 export { Stats } from "./stats.js";
 // SystemBoost license server (Cloudflare Workers, free plan is enough).
 //
@@ -25,9 +34,11 @@ export { Stats } from "./stats.js";
 //   POST /sub/price {key}        the price increase notice for the key's card subscription, and its holder's answer
 //   POST /sub/price/choose {key, id, choice}
 //                                agree to the new price, or cancel the subscription ("price increase" below)
-//   GET  /status                 {sales, pay:{monthly,yearly}} - the app enables "결제하기" only for plans
+//   GET  /status                 {sales, methods, state} - state: the sales state for the site and the app (src/sales_state.js);
+//                                cached 60 s by browsers. Older wording below:
+//                                {sales, pay:{monthly,yearly}} - the app enables "결제하기" only for plans
 //                                that have a payment link (links are set in the dashboard); in live mode nothing
-//                                while the seller's details are incomplete (sellerBlocked)
+//                                while the seller's details are incomplete, in every sales mode (sellerBlocked)
 //   POST /order?plan=…           app gets an order code (SB-XXXX-XXXX) to write in the payment memo;
 //                                the owner confirms the payment and issues the key for that code in /admin,
 //                                and the app (polling /claim?session=<code>) pops it up
@@ -37,6 +48,10 @@ export { Stats } from "./stats.js";
 //   GET  /privacy                the privacy policy, Korean only (?lang=en: the same page), src/privacy_page.js; before accounts v2
 //                                start (ACCOUNTS_V2_FROM) the policy of then, src/privacy_prev_page.js, and ?next=1 the new one
 //   GET  /terms                  the licence agreement as the app shows it, Korean only (?lang=en: the same page), src/terms_page.js
+//   GET  /compat/latest          the signed game compatibility list for the app's protection mode (src/compat.js)
+//   /pay/*                       the payment layer (src/pay/core.js): checkout through a payment company (Toss Payments,
+//                                PortOne; a mock in test mode), its webhooks, subscription status, history and cancel
+//   GET  /version                {release}: the commit of the deployed release (the source is public), "" when not given
 //   GET  /admin                  owner dashboard (HTML); its API is /admin/api/* with
 //                                "Authorization: Bearer <ADMIN_TOKEN>"
 //
@@ -48,7 +63,12 @@ export { Stats } from "./stats.js";
 //   LICENSE_PRIVATE_KEY   PKCS#8 private key, base64 (the body of systemboost-license-private.pem)
 //   LS_SIGNING_SECRET     Lemon Squeezy webhook signing secret
 //   LS_API_KEY            Lemon Squeezy API key (for /checkout)
+//   TOSS_SECRET_KEY, TOSS_WEBHOOK_SECRET, PORTONE_API_SECRET, PORTONE_WEBHOOK_SECRET
+//                         the payment companies of src/pay/ (unset = that company is off)
 //   ADMIN_TOKEN           dashboard password, 6+ characters (unset = dashboard off; wrong tries lock out)
+//   ADMIN_TOTP_SECRET     optional: the base32 secret of an authenticator app (16+ characters). Set, the dashboard also
+//                         asks for a 6-digit code and its API takes a signed session (X-Admin-Session, 12 hours) besides
+//                         the password; unset, the dashboard works as before. Not base32 = dashboard closed (503).
 // Vars (wrangler.toml [vars]): SALES_MODE ("off" | "test" | "live"), PUBLIC_URL. The Lemon Squeezy store and product
 // numbers are entered in the dashboard (the old LS_STORE_ID / LS_VARIANT_* vars are read when it has none).
 // KV namespace binding: LICENSES. Durable Object binding: STATS (stats.js: usage numbers and the support feed).
@@ -122,7 +142,6 @@ async function payLinks(env) {
 //   card   = Lemon Squeezy card checkout (sales mode test/live). Monthly/yearly are card subscriptions:
 //            the card is saved and charged every period, renewals refresh the key automatically.
 //            The verified payment webhook approves the order and issues the key.
-const ORDER_TTL = 60 * 60 * 24 * 90;
 const ORDER_STATES = ["requested", "paid", "approved", "rejected", "refunded"];
 async function getOrder(env, code) {
   const r = await env.LICENSES.getWithMetadata("ord:" + code);
@@ -131,7 +150,7 @@ async function getOrder(env, code) {
 async function putOrder(env, o) {
   const { code, ...m } = o;
   m.updated = now();
-  await env.LICENSES.put("ord:" + code, "", { expirationTtl: ORDER_TTL, metadata: m });
+  await env.LICENSES.put("ord:" + code, "", { expirationTtl: orderPaidFor(o) ? KEEP_PAID : KEEP_UNPAID, metadata: m });
 }
 // Lemon Squeezy: the store and the four product variants are set in the dashboard (KV "config:ls"; the old
 // wrangler.toml vars still count when the dashboard has none). The API key and the webhook signing secret are
@@ -149,20 +168,37 @@ async function cardPlans(env) {   // plans a card checkout can be made for
   return c.store && env.LS_API_KEY ? SINGLE_PLANS.filter(p => c.variants[p]) : [];
 }
 // The seller's details (전자상거래법: who sells must be shown before a sale) are entered in the dashboard (고객센터 설정,
-// KV config:support). In live sales mode nothing new is sold while one of support.js SELLER_REQUIRED is empty: /status
-// offers no plan, and /order, /checkout and a card plan change (a new payment) answer 503 {"error":"seller info"}.
-// Test mode is as before. Key checks, renewals, webhooks, refunds, support, an "I paid" note on an existing order and
-// the seller's own actions never look at this.
-async function sellerBlocked(env, mode) {
-  if ((mode ?? (await salesMode(env))) !== "live") return false;
-  return sellerGaps(await supportConfig(env)).length > 0;
-}
+// KV config:support). Nothing new is sold while one of support.js SELLER_REQUIRED is missing, whatever the sales mode:
+// the mode is about card payments, a bank-transfer link takes real money in every one of them. /status says
+// 판매 준비 중 and offers no plan; /order, /checkout, /pay/checkout and a card plan change (a new payment) answer 503
+// {"error":"seller info"}. Only the mock payment company of a local test run is outside it: it takes no money.
+// Key checks, renewals, webhooks, refunds, support, an "I paid" note on an existing order and the seller's own actions
+// never look at this.
+async function sellerBlocked(env) { return sellerGaps(await supportConfig(env)).length > 0; }
 const sellerInfo = () => json({ error: "seller info" }, 503);
 
-async function openPlans(env) {   // plans the app may sell right now, per method
+async function openPlans(env, ov) {   // plans the app may sell right now, per method
   if (await sellerBlocked(env)) return { methods: { card: [], manual: [] } };
-  return { methods: { card: (await cardOpen(env)) ? await cardPlans(env) : [],
-                      manual: Object.keys(await payLinks(env)).filter(p => PLANS[p] && (seatsOf(p) === 1 || bundleOpen(env))) } };
+  ov = ov || (await salesOverride(env));   // the seller's sales state: preparing / paused / maintenance, or paused plans
+  const keep = p => !overrideBlocks(ov, p);
+  return { methods: { card: (await cardOpen(env)) ? (await cardPlans(env)).filter(keep) : [],
+                      manual: Object.keys(await payLinks(env)).filter(p => PLANS[p] && (seatsOf(p) === 1 || bundleOpen(env)) && keep(p)) } };
+}
+/** The seller's override, or 판매 준비 중 while their details are incomplete (nothing is for sale then). */
+async function shownOverride(env, mode) {
+  const ov = await salesOverride(env);
+  return ov.state === "auto" && !mockOn(env, mode) && (await sellerBlocked(env)) ? { ...ov, state: "preparing" } : ov;
+}
+// GET /status: the old fields (sales, methods) as before, plus "state" (src/sales_state.js) for the site and the app.
+// Public, CORS "*", cached 60 s in browsers (a change in the dashboard shows within a minute; fewer Worker requests).
+async function statusRoute(env) {
+  const mode = await salesMode(env), ov = await shownOverride(env, mode);
+  const open = await openPlans(env, ov);
+  const pay = await payOpen(env, PAY_DEPS, mode);
+  const state = salesState(ov, { manual: open.methods.manual, ls: open.methods.card, pay }, PLANS, pay.prices);
+  const r = json({ sales: mode, ...open, state });
+  r.headers.set("cache-control", "public, max-age=60");
+  return r;
 }
 
 // A plan named by a request: own keys only, so "constructor" or "__proto__" are not plans.
@@ -247,7 +283,10 @@ async function order(req, url, env) {
     ticket = t.percent;
   }
   else payUrl = (await payLinks(env))[plan];
-  await putOrder(env, { code, plan, at: now(), status: "requested", method, ...(ticket ? { ticket } : {}), ...(extendFrom ? { extendFrom } : {}) });
+  // what the buyer is asked to pay, for the purchase confirmation and a later refund: the server's price of a single
+  // plan. A bundle or a discount ticket has its own payment link, whose amount the server does not know.
+  const amount = method === "manual" && !ticket && Object.hasOwn(PRICE_WON, plan) ? PRICE_WON[plan] : 0;
+  await putOrder(env, { code, plan, at: now(), status: "requested", method, ...(amount ? { amount } : {}), ...(ticket ? { ticket } : {}), ...(extendFrom ? { extendFrom } : {}) });
   return json({ code, url: payUrl, method, ...(extendFrom ? { extends: extendFrom.expires } : {}) });
 }
 
@@ -266,7 +305,7 @@ async function orderPaid(req, url, env, ctx) {
   if (o.status !== "requested" && o.status !== "paid") return json({ status: o.status });
   // a card payment is confirmed by Lemon Squeezy's signed webhook, never by the buyer: an unpaid card order
   // must not show up in the dashboard as 결제 확인 요청
-  if (o.method === "card" || o.method === "auto") return json({ status: o.status });
+  if (o.method === "card" || o.method === "auto" || o.method === "pg") return json({ status: o.status });
   const payer = String(b.payer || "").trim().slice(0, 40), msg = String(b.msg || "").trim().slice(0, 100);
   if (o.status === "paid") {
     if (payer === (o.payer || "") && msg === (o.msg || "")) return json({ status: "paid" });   // nothing new: no write
@@ -321,8 +360,32 @@ const HOOK_TTL = 60 * 60 * 24 * 400;    // "this webhook was handled" markers (h
 // honours" (see keyId).
 // approveOrder / rejectOrder: the 판매·키 buttons, also behind a 입금 확인 ticket's buttons (POST /admin/api/support/deposit).
 const SUPPORT = { getOrder, putOrder, revoke, revokeSub, cancelSubscription, audit, accounts, verifySig, unb64url, allRecords, state, keyId,
-                  canonicalKey, heldKey, approveOrder, rejectOrder,
+                  canonicalKey, heldKey, approveOrder, rejectOrder, payOf,
                   events: (env, path, body) => stats(env, path, body), stats: (env, path, body) => stats(env, path, body) };
+// The payment-company payment behind an order code or a subscription: {id, refunded, left} or null. The one a refund
+// request is about: the payment of the key it names, else of its order code; only when neither says which, of a
+// subscription's payments the newest with money paid back, else the newest paid one.
+async function payOf(env, code, sub = "", keyId = "") {
+  const view = p => p && ["paid", "partial_cancelled", "cancelled"].includes(p.status) ? { id: p.id, refunded: p.refunded || 0, left: Math.max(0, p.amount - (p.refunded || 0)) } : null;
+  const ids = isPaySub(sub) ? ((await getSub(env, sub))?.payments || []).slice(-12).reverse() : [];
+  if (keyId) for (const id of ids) { const p = await getPay(env, id); if (p?.keyId === keyId) return view(p); }
+  if (CODE_RE.test(code)) { const p = await getPay(env, code); if (p || !ids.length) return view(p); }
+  let best = null;
+  for (const id of ids) {
+    const v = view(await getPay(env, id));
+    if (!v) continue;
+    if (v.refunded > 0) return v;
+    best = best || v;
+  }
+  return best;
+}
+// What src/pay/core.js uses from here (passed in, as for support.js).
+const PAY_DEPS = { salesMode, sellerBlocked, getOrder, putOrder, signKey, register, keyId, addSubKey, revoke, revokeSub, audit,
+                   ownedKey, takePublic, overIp, accounts, payLinks, json, stats, supportConfig,
+                   salesBlocked: async (env, plan) => overrideBlocks(await salesOverride(env), plan),
+                   accountDeps: null,   // set below (ACCOUNT_DEPS is defined further down)
+                   lsCancel: (env, sub, why) => lsCancelSubscription(env, sub, why),
+                   webhookRefund: (env, id) => webhookRefund(env, id, SUPPORT) };
 
 export default {
   async fetch(req, env, ctx) {
@@ -344,12 +407,16 @@ export default {
       if (url.pathname === "/preorder") return await preorderPublic(req, env, { stats, ipTags, json });
       if (url.pathname === "/preorder/unsubscribe") return await preorderUnsubscribe(req, env, { stats, ipTags, json, audit: (action, detail) => audit(env, "app", action, detail) });
       if (url.pathname === "/seller") return await sellerPublic(req, env);
-      if (req.method === "GET" && url.pathname === "/status") return json({ sales: await salesMode(env), ...(await openPlans(env)) });
+      if (req.method === "GET" && url.pathname === "/compat/latest") return await compatLatest(req, env);
+      if (req.method === "GET" && url.pathname === "/status") return await statusRoute(env);
+      // the commit this Worker was deployed from (wrangler deploy --var RELEASE:<commit>); build\windows\release_state.ps1 reads it
+      if (req.method === "GET" && url.pathname === "/version") return json({ release: /^[0-9a-f]{40}$/.test(env.RELEASE || "") ? env.RELEASE : "" });
       if (req.method === "POST" && url.pathname === "/order") return await order(req, url, env);
       if (req.method === "POST" && url.pathname === "/order/paid") return await orderPaid(req, url, env, ctx);
       if (req.method === "GET" && url.pathname === "/check") return await check(url, env);
       if (req.method === "POST" && url.pathname === "/ping") return await ping(req, env);
       if (req.method === "POST" && url.pathname === "/referral") return await referral(req, env);
+      if (url.pathname.startsWith("/pay/")) return await payRoute(req, url, env, ctx, PAY_DEPS);
       if (url.pathname.startsWith("/account/")) return await accountWeb(req, url, env, ctx, ACCOUNT_DEPS);
       // accounts v2 (POST /keys/resend among them) start at ACCOUNTS_V2_FROM; before it this route is not there (404 below)
       if (req.method === "POST" && url.pathname === "/keys/resend" && accountsV2Open(env)) return await keysResend(req, env, ctx, ACCOUNT_DEPS);
@@ -357,6 +424,8 @@ export default {
       if (req.method === "GET" && url.pathname === "/help") return helpPage(url);
       if (req.method === "GET" && url.pathname === "/privacy") return await privacyPage(url, env);
       if (req.method === "GET" && url.pathname === "/terms") return await termsPage(url, env);
+      // remote feature switches (app 0.9.0+): the signed envelope the owner uploaded, as it is (src/flags.js)
+      if (req.method === "GET" && url.pathname === "/flags/latest") return await flagsPublic(req, env);
       if (url.pathname === "/admin" || url.pathname.startsWith("/admin/")) return await admin(req, url, env, ctx);
       return json({ error: "not found" }, 404);
     } catch (e) {
@@ -367,6 +436,8 @@ export default {
     ctx.waitUntil(stats(env, "/tick"));
     ctx.waitUntil(accounts(env, "ping", {}));
     ctx.waitUntil(depositReminders(env, Number(event?.scheduledTime) || Date.now()));
+    ctx.waitUntil(payRenewals(env, PAY_DEPS, Number(event?.scheduledTime) || Date.now()));   // payment-layer subscriptions due
+    ctx.waitUntil(sweepKeys(env, { keyId, audit }, Number(event?.scheduledTime) || Date.now()).catch(() => {}));   // key records whose time is over, once a day
   },
 };
 
@@ -389,6 +460,7 @@ async function checkout(req, url, env) {   // kept for direct use; the app goes 
   const plan = url.searchParams.get("plan");
   const session = url.searchParams.get("session") || "";
   if (!isPlan(plan) || !validSession(session)) return json({ error: "bad request" }, 400);
+  if (overrideBlocks(await salesOverride(env), plan)) return json({ error: "sales closed" }, 503);
   if (await overIp(req, env, "checkout", IP_LIMIT.checkout)) return json({ error: "busy" }, 429);
   const u = await lsCheckout(env, plan, session);
   return u ? json({ url: u }) : json({ error: "checkout failed" }, 502);
@@ -522,13 +594,13 @@ async function webhook(req, env) {
   await env.LICENSES.put("sub:" + subId, key);
   await addSubKey(env, subId, id);
   if (event === "subscription_created") {
-    if (a.order_id != null) await env.LICENSES.put("order:" + String(a.order_id), id);   // a refund of the first payment
+    if (a.order_id != null) await env.LICENSES.put("order:" + String(a.order_id), id, { expirationTtl: KEEP_PAID });   // a refund of the first payment
     await store(env, session, key, a.user_email, plan);
   } else {
-    if (a.user_email) await env.LICENSES.put("email:" + String(a.user_email).toLowerCase(), key);
+    if (a.user_email) await env.LICENSES.put("email:" + String(a.user_email).toLowerCase(), key, emailKeep(key));
     await audit(env, "카드 결제", what, "구독 " + subId + " · " + PLANS[plan] + " · " + id);
   }
-  await env.LICENSES.put("subplan:" + subId, plan);   // after the key is out: a plan change is "new" until here
+  await env.LICENSES.put("subplan:" + subId, plan, { expirationTtl: KEEP_PAID });   // after the key is out: a plan change is "new" until here
   if (once) await env.LICENSES.put(once, "1", { expirationTtl: HOOK_TTL });
   return json({ ok: true });
 }
@@ -537,7 +609,17 @@ async function webhook(req, env) {
 // the paid period and is not charged again). Without the API key the owner has to cancel it in Lemon Squeezy, and the
 // log says so. Never throws, so a refund or a block goes through even when Lemon Squeezy cannot be reached; every
 // outcome is a log line. Returns { ok: true } or { ok: false, reason }. Also passed to src/support.js (SUPPORT).
-async function cancelSubscription(env, sub, why = "") {
+// A subscription of the payment layer (src/pay/core.js, 19-digit numbers starting with 9) is cancelled there instead:
+// its billing key is deleted at the payment company and no more charges are made.
+async function cancelSubscription(env, sub, why = "", by = "admin") {
+  sub = String(sub ?? "");
+  if (isPaySub(sub)) {
+    const r = await payCancelSub(env, PAY_DEPS, sub, { by, why }).catch(() => ({ ok: false }));
+    return r.ok ? { ok: true } : { ok: false, reason: "payment layer" };
+  }
+  return lsCancelSubscription(env, sub, why);
+}
+async function lsCancelSubscription(env, sub, why = "") {
   sub = String(sub ?? "");
   if (!/^\d{1,20}$/.test(sub)) return { ok: false, reason: "bad sub" };
   const tell = (action, detail) => audit(env, "카드 결제", action, "구독 " + sub + (why ? " · " + why : "") + " · " + detail).catch(() => {});
@@ -571,7 +653,6 @@ async function cancelSubscription(env, sub, why = "") {
 // A new checkout instead would start a second subscription and leave this one charging. Reads only, plus a log line.
 async function subscriptionChange(req, env) {
   if (await overIp(req, env, "change", IP_LIMIT.change)) return json({ error: "busy" }, 429);
-  if (await sellerBlocked(env)) return sellerInfo();   // a plan change bills the difference: a new payment
   const b = await readJson(req);
   const plan = String(b.plan ?? "");
   if (!isPlan(plan) || seatsOf(plan) !== 1) return json({ error: "bad plan" }, 400);
@@ -579,6 +660,9 @@ async function subscriptionChange(req, env) {
   const sub = String(h?.payload?.sub ?? "");
   if (!h || !/^\d{1,20}$/.test(sub) || String(h.meta.sub || "") !== sub) return json({ error: "key" }, 403);
   if ((await env.LICENSES.get("sub:" + sub)) === null) return json({ error: "inactive" }, 409);   // cancelled, refunded or blocked
+  // payment-layer subscriptions do not change plan in place: cancel (it runs to its end) and buy the other plan
+  if (isPaySub(sub)) return json({ error: "change unsupported" }, 409);
+  if (await sellerBlocked(env)) return sellerInfo();   // a plan change bills the difference: a new payment
   const c = await lsConfig(env);
   if (!env.LS_API_KEY || !c.store) return json({ error: "unavailable" }, 503);
   if (!c.variants[plan]) return json({ error: "plan closed" }, 409);
@@ -693,7 +777,7 @@ async function subPriceChoose(req, env) {
   if (was === "cancel") return json({ error: "already" }, 409);
   if ((await env.LICENSES.get("sub:" + s.sub)) === null) return json({ error: "inactive" }, 409);
   if ((await takePublic(env, 1)) === "full") return json({ error: "busy" }, 429);   // "down": the address limit holds
-  const cancelled = choice === "cancel" ? (await cancelSubscription(env, s.sub, "가격 변경 안내 " + id)).ok : undefined;
+  const cancelled = choice === "cancel" ? (await cancelSubscription(env, s.sub, "가격 변경 안내 " + id, "user")).ok : undefined;
   const meta = { choice, at: now(), key: s.h.id, ...(choice === "cancel" ? { cancelled } : {}) };
   await env.LICENSES.put(name, choice, { expirationTtl: PRICE_CHOICE_TTL, metadata: meta });
   await audit(env, "app", choice === "agree" ? "가격 변경 동의" : "가격 변경 해지", "구독 " + s.sub + " · " + PLANS[plan] + " · " + id);
@@ -720,10 +804,11 @@ async function priceCreate(env, b) {
   if (!SINGLE_PLANS.includes(plan)) return { status: 400, error: "카드 구독 플랜을 고르세요" };
   if (![oldPrice, newPrice].every(x => Number.isInteger(x) && x >= 1 && x <= PRICE_MAX_WON)) return { status: 400, error: "가격은 1~10,000,000원 사이의 정수예요" };
   if (newPrice <= oldPrice) return { status: 400, error: "새 가격이 지금 가격보다 높을 때만 동의를 받아요" };
-  if (!ID_RE.test(variant)) return { status: 400, error: "새 상품 번호는 숫자예요" };
+  // the Lemon Squeezy product at the new price; empty when only payment-layer subscriptions (src/pay/) are moved
+  if (variant && !ID_RE.test(variant)) return { status: 400, error: "새 상품 번호는 숫자예요" };
   const c = await lsConfig(env);
-  if (variant === c.variants[plan]) return { status: 400, error: "새 상품 번호가 지금 상품 번호와 같아요. Lemon Squeezy에서 새 가격의 상품을 따로 만드세요" };
-  if (Object.values(c.variants).includes(variant)) return { status: 400, error: "다른 플랜의 상품 번호예요" };
+  if (variant && variant === c.variants[plan]) return { status: 400, error: "새 상품 번호가 지금 상품 번호와 같아요. Lemon Squeezy에서 새 가격의 상품을 따로 만드세요" };
+  if (variant && Object.values(c.variants).includes(variant)) return { status: 400, error: "다른 플랜의 상품 번호예요" };
   const today = kstDay(Date.now()), min = kstDay(Date.now() + PRICE_NOTICE_DAYS * 864e5);
   if (!validDay(effective)) return { status: 400, error: "시행일은 YYYY-MM-DD 날짜예요" };
   if (effective < min) return { status: 400, error: `시행일은 오늘(한국 시간)부터 ${PRICE_NOTICE_DAYS}일 뒤인 ${min}이나 그 뒤여야 해요` };
@@ -753,6 +838,14 @@ async function priceMove(env, b) {
   if (r.metadata?.moved) return { status: 409, error: "이미 옮겼어요" };
   if ((await env.LICENSES.get("sub:" + sub)) === null) return { status: 409, error: "끝난 구독이에요" };
   if ((await env.LICENSES.get("subplan:" + sub)) !== n.plan) return { status: 409, error: "이 구독은 지금 다른 플랜이에요" };
+  if (isPaySub(sub)) {   // payment layer: the next charges use the new price
+    if (!(await payMovePrice(env, PAY_DEPS, sub, n.newPrice)).ok) return { status: 409, error: "끝난 구독이에요" };
+    const moved = now();
+    await env.LICENSES.put(name, "agree", { expirationTtl: PRICE_CHOICE_TTL, metadata: { ...(r.metadata || {}), moved } });
+    await audit(env, "admin", "새 가격으로 옮김", "구독 " + sub + " · " + PLANS[n.plan] + " · " + won(n.newPrice) + "원 · " + n.id);
+    return { ok: true, moved };
+  }
+  if (!n.variant) return { status: 409, error: "이 안내에는 Lemon Squeezy 상품 번호가 없어요" };
   if (!env.LS_API_KEY) return { status: 503, error: "Lemon Squeezy API 키가 없어요" };
   const res = await lsSetVariant(env, sub, n.variant, { disable_prorations: true });
   if (!res.ok) {
@@ -782,9 +875,16 @@ async function store(env, session, key, email, plan) {
     await putOrder(env, ord);
     await audit(env, "카드 결제", "자동 승인", session + " · " + ord.keyId + (email ? " · " + email : ""));
   }
-  if (email) await env.LICENSES.put("email:" + email.toLowerCase(), key);   // for support / restore
+  if (email) await env.LICENSES.put("email:" + email.toLowerCase(), key, emailKeep(key));   // for support / restore
 }
 
+/** The e-mail index of a card payment's key stays as long as that key's own record (src/key_keep.js). */
+function emailKeep(key) {
+  let p = {};
+  try { p = JSON.parse(new TextDecoder().decode(unb64url(key.split(".")[0]))) || {}; } catch { /* as a key without an end */ }
+  const ttl = keepTtl({ expires: p.expires, test: p.test, src: "subscription" });
+  return ttl ? { expirationTtl: ttl } : {};
+}
 // ---------------------------------------------------------------- app endpoints
 async function claim(s, env) {
   if (!validSession(s)) return json({ error: "bad session" }, 400);
@@ -820,6 +920,9 @@ async function renew(sub, held, env) {
 // shows only for THANKS_SHOW after it was issued; later the page says where the key is instead. (The order code itself
 // still claims the key in the app for SESSION_TTL; GET /claim, which apps up to 0.8.11 use, answers the same way.)
 const THANKS_SHOW = 60 * 60 * 1000;
+const PAGE_HEADERS = {
+  "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  "x-frame-options": "DENY", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff", "x-robots-tag": "noindex" };
 async function thanks(url, env) {
   const s = url.searchParams.get("session") || "";
   const r = validSession(s) ? await env.LICENSES.getWithMetadata("session:" + s) : null;
@@ -828,15 +931,18 @@ async function thanks(url, env) {
   const keep = `키는 메일로 보내지 않아요. 잃어버리면 앱의 '고객센터'나 <a href="/help" style="color:#ff7a1a">도움말 페이지</a>에서 ${code ? "주문 코드 " + code + "를 적어 " : ""}문의해 주세요. 판매자는 결제한 메일 주소로도 키를 찾을 수 있어요.`;
   const body = fresh
     ? `<h1>결제가 완료됐어요</h1><p>SystemBoost가 켜져 있으면 키가 자동으로 등록돼요. 아니라면 아래 키를 복사해 '★ 플랜 → 라이선스 키'(0.8.9 이하는 '★ 프리미엄')에 넣으세요.</p>
-       <textarea readonly onclick="this.select()">${escapeHtml(key)}</textarea><p class="m">이 화면은 결제 뒤 1시간 동안만 키를 보여 줘요. ${keep}</p>${await purchaseNote(env, key)}`
+       <textarea readonly onclick="this.select()">${escapeHtml(key)}</textarea><p class="m">이 화면은 결제 뒤 1시간 동안만 키를 보여 줘요. ${keep}</p>${await purchaseNote(env, key, code)}`
     : key !== null
     ? `<h1>결제가 완료됐어요</h1><p>키는 SystemBoost 앱에 자동으로 등록돼요. 이 화면은 결제 뒤 1시간이 지나면 키를 보여 주지 않아요.</p>
-       ${code ? `<p>앱이 키를 받지 못했다면 '★ 플랜 → 주문 코드로 키 받기'에 주문 코드 <b>${code}</b>를 넣으세요.</p>` : ""}<p class="m">${keep}</p>${await purchaseNote(env, key)}`
-    : `<h1>결제를 확인하는 중이에요</h1><p>보통 몇 초 걸려요. 이 페이지는 자동으로 새로고침돼요.</p><script>setTimeout(()=>location.reload(),3000)</script>`;
+       ${code ? `<p>앱이 키를 받지 못했다면 '★ 플랜 → 주문 코드로 키 받기'에 주문 코드 <b>${code}</b>를 넣으세요.</p>` : ""}<p class="m">${keep}</p>${await purchaseNote(env, key, code)}`
+    : `<h1>결제를 확인하는 중이에요</h1><p>보통 몇 초 걸려요. 이 페이지는 자동으로 새로고침돼요.</p>`;
+  // No script at all (the wait reloads by a meta refresh), so the CSP allows none; the page shows a key and the order
+  // code is in its address: never framed, no referrer, not indexed.
   return new Response(`<!DOCTYPE html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+${key === null ? '<meta http-equiv="refresh" content="3">' : ""}<meta name="robots" content="noindex">
 <title>SystemBoost</title><style>body{background:#0b0b0c;color:#e8e6e3;font-family:system-ui,sans-serif;max-width:640px;margin:60px auto;padding:0 20px;line-height:1.6}
 h1{color:#ff7a1a}textarea{width:100%;height:110px;background:#141416;color:#e8e6e3;border:1px solid #333;border-radius:10px;padding:12px;font-family:monospace}.m{color:#8b8a88;font-size:14px}</style>
-<body>${body}</body></html>`, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+<body>${body}</body></html>`, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...PAGE_HEADERS } });
 }
 
 // ---------------------------------------------------------------- key registry
@@ -899,17 +1005,18 @@ function meta(p, src, note, revoked = "") {
 }
 async function register(env, key, payload, src, note) {
   const id = await keyId(key);
-  await env.LICENSES.put("lic:" + id, key, { metadata: meta(payload, src, note) });
-  if (payload.order) await env.LICENSES.put("order:" + payload.order, id);
+  await env.LICENSES.put("lic:" + id, key, keepRecord(meta(payload, src, note)));   // how long: src/key_keep.js
+  if (payload.order) await env.LICENSES.put("order:" + payload.order, id, { expirationTtl: KEEP_PAID });
   return id;
 }
 async function revoke(env, id, reason, who) {
-  await env.LICENSES.put("revoked:" + id, reason || "revoked");
   const r = await env.LICENSES.getWithMetadata("lic:" + id);
+  await env.LICENSES.put("revoked:" + id, reason || "revoked", keepMark(r?.metadata));
   if (r?.value) {
     const m = r.metadata || {};
     m.revoked = (reason || "revoked").slice(0, 200);
-    await env.LICENSES.put("lic:" + id, r.value, { metadata: m });
+    m.revokedAt = m.revokedAt || now();
+    await env.LICENSES.put("lic:" + id, r.value, keepRecord(m));
     if (m.sub) await env.LICENSES.delete("sub:" + m.sub);       // no more renewals for that subscription
   }
   await audit(env, who, "차단", id + (reason ? " · " + reason : ""));
@@ -1068,6 +1175,7 @@ const ADMIN_VIEWS = {
   "GET /support/ticket": "문의 열람", "GET /log": "작업 기록", "GET /price": "가격 변경 동의",
   "GET /recovery": "복구 요청 목록", "POST /recovery": "복구 요청 목록",
   "POST /preorders/export": "사전예약 메일 내보내기",
+  "GET /pay/payments": "결제 목록", "GET /pay/subs": "구독 목록", "GET /pay/sub": "구독 열람", "GET /pay/payment": "결제 열람",
 };
 function viewOf(route, url, body) {
   const action = ADMIN_VIEWS[route];
@@ -1107,16 +1215,34 @@ async function listAccess(env, before) {
 async function admin(req, url, env, ctx) {
   if (!env.ADMIN_TOKEN || env.ADMIN_TOKEN.length < 6) return json({ error: "not found" }, 404);   // off unless configured
   if (url.pathname === "/admin" && req.method === "GET") return adminPage();
+  const otpSecret = adminOtpSecret(env);
+  if (otpSecret === false) return json({ error: "ADMIN_TOTP_SECRET가 base32 형식이 아니에요. 관리자 화면을 닫았어요" }, 503, false);   // fail closed
   const tag = await adminTag(env, req.headers.get("CF-Connecting-IP") || "unknown");
   const hour = now().slice(0, 13);
-  if (!(await tokenOk(req.headers.get("Authorization") || "", env.ADMIN_TOKEN))) {
+  const refuse = async (error = "unauthorized") => {
     await pause(LOCK.delay);
     const n = await lockFail(env, tag, hour);
-    return n.ip > LOCK.ip || n.all > LOCK.all ? lockedReply() : json({ error: "unauthorized" }, 401, false);
-  }
+    return n.ip > LOCK.ip || n.all > LOCK.all ? lockedReply() : json({ error }, 401, false);
+  };
+  if (!(await tokenOk(req.headers.get("Authorization") || "", env.ADMIN_TOKEN))) return refuse();
   const route = req.method + " " + url.pathname.slice("/admin/api".length);
   const body = req.method === "POST" ? await readJson(req) : {};
+  // 2-step (ADMIN_TOTP_SECRET set): POST /login {otp} gives a session for 12 hours; every other call needs it as well
+  // as the password. A wrong code counts as a wrong password (the same lockout); a missing or ended session does not
+  // (it says nothing an attacker without the password could use) and answers 401 "otp", which makes the page ask.
+  let session = null;
+  if (otpSecret) {
+    if (route === "POST /login") {
+      const step = await totpStep(otpSecret, String(body.otp ?? "").slice(0, 16), admOtpLast);
+      if (!step) return refuse("otp");
+      admOtpLast = step;   // a code is taken once in this isolate (other isolates: the 90-second window and the lockout)
+      session = await adminSession(env, otpSecret);
+    } else if (!(await adminSessionOk(env, otpSecret, req.headers.get("X-Admin-Session") || ""))) {
+      return json({ error: "otp" }, 401, false);
+    }
+  }
   if (!(await lockPass(env, tag, hour, route, viewOf(route, url, body)))) { await pause(LOCK.delay); return lockedReply(); }
+  if (route === "POST /login") return json(session ? { session: session.text, expires: session.expires } : { session: "" }, 200, false);
   // searches go in a POST body: words in an address end up in logs and browser history
   if (req.method === "GET" && url.searchParams.get("q") && ["GET /keys", "GET /members", "GET /support"].includes(route))
     return json({ error: "검색어는 POST 본문으로 보내요" }, 400, false);
@@ -1127,12 +1253,29 @@ async function admin(req, url, env, ctx) {
     const { status = 200, ...r } = res;
     return json(r, status, false);
   }
+  if (["GET /flags", "POST /flags", "POST /flags/check"].includes(route)) {
+    const { status = 200, ...r } = await flagsAdmin(env, route, body, (action, detail) => audit(env, "admin", action, detail));
+    return json(r, status, false);
+  }
+  if (route === "GET /compat" || route.startsWith("POST /compat/")) {
+    const { status = 200, ...r } = await compatAdmin(env, route, body, (action, detail) => audit(env, "admin", action, detail));
+    return json(r, status, false);
+  }
+  if (route.startsWith("GET /pay/") || route.startsWith("POST /pay/")) {
+    const { status = 200, ...r } = await payAdmin(env, PAY_DEPS, route, body, url);
+    return json(r, status, false);
+  }
   if (route === "GET /announce" || route.startsWith("POST /announce/")) {
     const r = await announce(env, route, body, (action, detail) => audit(env, "admin", action, detail));
     return json(r, r.status || 200, false);
   }
   if (route === "GET /support" || route === "POST /support" || route.startsWith("GET /support/") || route.startsWith("POST /support/")) {
     const { status = 200, ...r } = await supportAdmin(env, route, body, url, SUPPORT);
+    return json(r, status, false);
+  }
+  // 운영 지표 (src/metrics.js): counts only, from the Stats object's rollups and an hourly KV / Supabase rollup
+  if (route === "GET /metrics") {
+    const { status = 200, ...r } = await metricsAdmin(env, url, { stats, accounts, kvBudget });
     return json(r, status, false);
   }
   switch (route) {
@@ -1211,15 +1354,17 @@ async function admin(req, url, env, ctx) {
     case "POST /revoke": {
       if (!/^[0-9a-f]{16}$/.test(body.id || "")) return json({ error: "bad id" }, 400, false);
       await revoke(env, body.id, String(body.reason || "관리자 차단"), "admin");
-      // cancel: true also stops the billing of the key's card subscription (cancelSubscription, payments section)
-      const sub = body.cancel === true ? String((await env.LICENSES.getWithMetadata("lic:" + body.id))?.metadata?.sub || "") : "";
+      // a blocked key must not go on costing its holder money: a payment-layer subscription always ends with it. A Lemon
+      // Squeezy one when asked (cancel: true; the dashboard's box), as that page may also still be used to change plans.
+      const keySub = String((await env.LICENSES.getWithMetadata("lic:" + body.id))?.metadata?.sub || "");
+      const sub = isPaySub(keySub) || body.cancel === true ? keySub : "";
       return json({ ok: true, ...(sub ? { cancelled: await cancelSubscription(env, sub, String(body.reason || "관리자 차단")) } : {}) }, 200, false);
     }
     case "POST /unrevoke": {
       if (!/^[0-9a-f]{16}$/.test(body.id || "")) return json({ error: "bad id" }, 400, false);
       await env.LICENSES.delete("revoked:" + body.id);
       const r = await env.LICENSES.getWithMetadata("lic:" + body.id);
-      if (r?.value) { const m = r.metadata || {}; m.revoked = ""; await env.LICENSES.put("lic:" + body.id, r.value, { metadata: m }); }
+      if (r?.value) { const m = r.metadata || {}; m.revoked = ""; delete m.revokedAt; await env.LICENSES.put("lic:" + body.id, r.value, keepRecord(m)); }
       await audit(env, "admin", "차단 해제", body.id);
       return json({ ok: true }, 200, false);
     }
@@ -1242,7 +1387,9 @@ async function admin(req, url, env, ctx) {
     case "POST /orders/delete": {
       if (!CODE_RE.test(body.code || "")) return json({ error: "bad code" }, 400, false);
       const o = await getOrder(env, body.code);
-      if (o?.ticket && o.status !== "approved") await accounts(env, "ticket/release", { order: o.code });
+      // a paid order is a record the law has the seller keep (KEEP_PAID); the dashboard offers no button for it either
+      if (o && orderPaidFor(o)) return json({ error: "결제한 주문과 환불한 주문은 5년 동안 보관해야 해서 지울 수 없어요" }, 409, false);
+      if (o?.ticket) await accounts(env, "ticket/release", { order: o.code });
       await env.LICENSES.delete("ord:" + body.code);
       await audit(env, "admin", "주문 삭제", body.code);
       return json({ ok: true }, 200, false);
@@ -1286,6 +1433,28 @@ async function admin(req, url, env, ctx) {
       return json(await cardSetup(env), 200, false);
     }
     case "POST /lookup": return json(await lookup(env, String(body.key || "")), 200, false);
+    // the sales state (src/sales_state.js): only the override is set here; card and subscription are never set by hand
+    case "GET /sales-state": {
+      const mode = await salesMode(env), ov = await salesOverride(env), shown = await shownOverride(env, mode), open = await openPlans(env, shown), pay = await payOpen(env, PAY_DEPS, mode);
+      return json({ override: ov, overrides: OVERRIDES, sellerMissing: sellerGaps(await supportConfig(env)), state: salesState(shown, { manual: open.methods.manual, ls: open.methods.card, pay }, PLANS, pay.prices) }, 200, false);
+    }
+    case "POST /sales-state": {
+      const st = String(body.state ?? "auto");
+      if (!OVERRIDES.includes(st)) return json({ error: "state는 " + OVERRIDES.join(", ") + " 중 하나예요 (카드·정기구독은 결제 설정에서 저절로 정해져요)" }, 400, false);
+      const plans = {};
+      if (body.plans != null) {
+        if (typeof body.plans !== "object" || Array.isArray(body.plans)) return json({ error: "plans는 {플랜: \"paused\"} 형식이에요" }, 400, false);
+        for (const [p, v] of Object.entries(body.plans)) {
+          if (!isPlan(p)) return json({ error: "없는 플랜이에요: " + String(p).slice(0, 40) }, 400, false);
+          if (v === "paused") plans[p] = "paused";
+          else if (v !== "on" && v !== null) return json({ error: "플랜 상태는 paused 또는 on이에요" }, 400, false);
+        }
+      }
+      const note = String(body.note ?? "").trim().slice(0, 200);
+      await env.LICENSES.put("config:sales_state", JSON.stringify({ state: st, plans, note, updated: now() }));
+      await audit(env, "admin", "판매 상태", st + (Object.keys(plans).length ? " · 중단 " + Object.keys(plans).map(p => PLANS[p]).join(", ") : ""));
+      return json({ override: await salesOverride(env) }, 200, false);
+    }
     case "POST /sales-mode": {
       if (!MODES.includes(body.mode)) return json({ error: "bad mode" }, 400, false);
       await env.LICENSES.put("config:sales_mode", body.mode);
@@ -1301,6 +1470,42 @@ async function cardSetup(env) {
   const c = await lsConfig(env);
   return { ...c, apiKey: !!env.LS_API_KEY, signing: !!env.LS_SIGNING_SECRET, ready: await cardPlans(env),
            webhook: (env.PUBLIC_URL || "") + "/webhook/lemonsqueezy", sales: await salesMode(env) };
+}
+
+// ---- the dashboard's optional 2-step login (ADMIN_TOTP_SECRET)
+const ADMIN_SESSION_MS = 12 * 3600e3;
+let admOtpLast = 0;
+const B32_RE = /^[A-Z2-7]{16,128}$/;
+/** The secret's bytes; null when unset (2-step off); false when set but not base32 (the dashboard closes). */
+function adminOtpSecret(env) {
+  const v = String(env.ADMIN_TOTP_SECRET ?? "").replace(/[\s=-]/g, "").toUpperCase();
+  if (!v) return null;
+  if (!B32_RE.test(v)) return false;
+  const A = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567", out = [];
+  let bits = 0, value = 0;
+  for (const c of v) { value = (value << 5) | A.indexOf(c); bits += 5; if (bits >= 8) { out.push((value >>> (bits - 8)) & 255); bits -= 8; } }
+  return new Uint8Array(out);
+}
+// A session is "v1.<expiry ms>.<HMAC-SHA256 hex>", keyed by the password, the 2-step secret and the signing key:
+// changing the password or the secret ends every session. Nothing is stored.
+async function adminSessionMac(env, secret, exp) {
+  const material = new TextEncoder().encode("systemboost-admin-session|" + env.ADMIN_TOKEN + "|" + b64url(secret) + "|" + (env.LICENSE_PRIVATE_KEY || ""));
+  const k = await crypto.subtle.importKey("raw", await crypto.subtle.digest("SHA-256", material), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return [...new Uint8Array(await crypto.subtle.sign("HMAC", k, new TextEncoder().encode("v1." + exp)))].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+async function adminSession(env, secret) {
+  const exp = Date.now() + ADMIN_SESSION_MS;
+  return { text: "v1." + exp + "." + (await adminSessionMac(env, secret, exp)), expires: new Date(exp).toISOString().replace(/\.\d+Z$/, "Z") };
+}
+async function adminSessionOk(env, secret, text) {
+  const m = /^v1\.(\d{13})\.([0-9a-f]{64})$/.exec(text);
+  if (!m) return false;
+  const exp = Number(m[1]);
+  if (!(exp > Date.now() && exp <= Date.now() + ADMIN_SESSION_MS)) return false;
+  const want = await adminSessionMac(env, secret, exp);
+  let d = 0;
+  for (let i = 0; i < 64; i++) d |= want.charCodeAt(i) ^ m[2].charCodeAt(i);
+  return d === 0;
 }
 
 async function tokenOk(header, token) {
@@ -1335,18 +1540,25 @@ async function summary(env) {
     if (Date.parse(m.issued) > month) c.last30++;
     if (m.src === "manual") c.manual++; else if (m.sub) c.subscription++; else c.lifetime++;
   }
-  const op = await env.LICENSES.list({ prefix: "ord:", limit: 1000 });
+  // paid orders stay 5 years, so an open one may be past the first 1,000: up to 10 pages (one list call per 1,000 orders)
+  const op = { keys: [], list_complete: false };
+  for (let i = 0, cursor; i < 10 && !op.list_complete; i++) {
+    const l = await env.LICENSES.list({ prefix: "ord:", cursor, limit: 1000 });
+    op.keys.push(...l.keys); op.list_complete = l.list_complete !== false; cursor = l.cursor;
+  }
   c.ordersOpen = op.keys.filter(k => ["requested", "paid"].includes(k.metadata?.status)).length;
   c.ordersPaid = op.keys.filter(k => k.metadata?.status === "paid").length;
-  if (!op.list_complete) c.ordersMore = true;     // counted from the first 1,000 orders only
+  if (!op.list_complete) c.ordersMore = true;     // counted from the first 10,000 orders only
   if (all.truncated) c.keysMore = true;           // counted from the first 20,000 keys only
   const { depositTickets = {}, ...sc } = await supportCounts(env);
   Object.assign(c, sc);   // ticketsOpen, refundsOpen (ticketsMore: from the first 1,000)
   const sales = await salesMode(env), sellerMissing = sellerGaps(await supportConfig(env));
   return { sales, autoReady: await cardPlans(env), cardLiveOpen: cardLiveOpen(env),
+           // the dashboard's own protection: a short password and no 2-step login are shown as a warning
+           admin: { mfa: !!adminOtpSecret(env), shortToken: String(env.ADMIN_TOKEN || "").length < 16 },
            salesFromDashboard: MODES.includes(await env.LICENSES.get("config:sales_mode")), counts: c, budget: await kvBudget(env),
            // the dashboard's 할 일: which of the seller's details are empty, and whether that stops sales now (live mode)
-           sellerMissing, sellerBlocked: sales === "live" && sellerMissing.length > 0,
+           sellerMissing, sellerBlocked: sellerMissing.length > 0,
            deposits: depositsDue(op.keys, depositTickets, t) };
 }
 // The dashboard's 할 일 for bank transfers: every order whose buyer said "I paid" and that the seller has not decided
@@ -1479,6 +1691,7 @@ const ACCOUNT_DEPS = {
   emailKeyId: async (env, email) => { const k = await env.LICENSES.get("email:" + email); return k ? keyId(k) : null; },
   keyId,
 };
+PAY_DEPS.accountDeps = ACCOUNT_DEPS;
 // A key a member may link to the account: issued here, registered in this spelling, not revoked under either signature.
 // Unlike heldKey() a key that has run out may be linked (the member still sees it in the list).
 async function linkableKey(env, text) {
@@ -1494,6 +1707,23 @@ async function linkableKey(env, text) {
   let payload = {};
   try { payload = JSON.parse(new TextDecoder().decode(unb64url(p))) || {}; } catch { /* the record's email is enough */ }
   return { id, payload, meta: r.metadata };
+}
+// Any key this server issued, proven by its exact text and signature: also an expired or blocked one (the payment layer's
+// status and history pages show those too; cancelling checks `revoked` itself). -> { id, payload, meta, revoked } or null.
+async function ownedKey(env, text) {
+  const key = canonicalKey(text);
+  if (!key) return null;
+  const [p, s] = key.split(".");
+  if (!(await verifySig(env, p, s))) return null;
+  const id = await keyId(key);
+  const r = await env.LICENSES.getWithMetadata("lic:" + id);
+  if (r?.value !== key || !r.metadata) return null;
+  let payload = {};
+  try { payload = JSON.parse(new TextDecoder().decode(unb64url(p))) || {}; } catch { return null; }
+  const twin = twinKey(key);
+  let revoked = !!r.metadata.revoked;
+  for (const x of [id, twin && (await keyId(twin))]) if (x && (await env.LICENSES.get("revoked:" + x)) !== null) revoked = true;
+  return { id, payload, meta: r.metadata, revoked };
 }
 async function memberKey(env, id) {
   const r = await env.LICENSES.getWithMetadata("lic:" + id);
@@ -1562,6 +1792,8 @@ async function approveOrder(env, b) {
   if (!o) return { http: 404, body: { error: "주문을 찾지 못했어요" } };
   if (o.status === "approved") return { http: 409, body: { error: "이미 승인된 주문이에요" } };
   if (o.status === "refunded") return { http: 409, body: { error: "환불한 주문이에요" } };
+  // a payment-company order is approved by the company's confirmed payment only (src/pay/core.js), never by hand
+  if (o.method === "pg") return { http: 409, body: { error: "결제 회사(카드) 주문은 결제가 확인되면 자동으로 승인돼요. 손으로 승인하지 않아요" } };
   const r = await adminIssue(env, { code: o.code, plan: o.plan, email: b.email, note: b.note || [o.payer, o.msg].filter(Boolean).join(" · ") });
   if (!r.error && o.ticket) await accounts(env, "ticket/used", { order: o.code });
   return { http: r.error ? 400 : 200, body: r };
@@ -1571,6 +1803,9 @@ async function rejectOrder(env, b) {
   if (!o) return { http: 404, body: { error: "주문을 찾지 못했어요" } };
   if (o.status === "approved") return { http: 409, body: { error: "승인된 주문은 거절할 수 없어요. 키를 차단하세요" } };
   if (o.status === "refunded") return { http: 409, body: { error: "환불한 주문이에요" } };
+  // a card order may be paid at the company at any moment (the buyer's window can still be open): its payment decides,
+  // and a payment for a closed order would stay with the seller. It is never rejected by hand; unpaid, it simply expires.
+  if (o.method === "pg") return { http: 409, body: { error: "결제 회사(카드) 주문은 거절하지 않아요. 결제되면 자동으로 키가 발급되고, 결제되지 않으면 그대로 끝나요" } };
   o.status = "rejected"; o.reason = String(b.reason || "").trim().slice(0, 100) || "결제를 확인하지 못했어요";
   await putOrder(env, o);
   if (o.ticket) await accounts(env, "ticket/release", { order: o.code });
@@ -1711,7 +1946,7 @@ function b64url(bytes) {
 }
 function addDays(iso, d) { return new Date(new Date(iso).getTime() + d * 864e5).toISOString().replace(/\.\d+Z$/, "Z"); }
 function json(o, status = 200, cors = true) {
-  const headers = { "content-type": "application/json", "cache-control": "no-store" };
+  const headers = { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" };
   if (cors) headers["access-control-allow-origin"] = "*";   // public endpoints only; the admin API stays same-origin
   return new Response(JSON.stringify(o), { status, headers });
 }

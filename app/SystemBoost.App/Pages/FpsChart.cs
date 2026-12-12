@@ -27,7 +27,13 @@ public sealed class FpsChart : Control
         var face = new Typeface(FontFamily.Default);
         ctx.DrawText(new FormattedText(Services.Lang.T("— 출력 FPS   — 원본 FPS"), System.Globalization.CultureInfo.CurrentCulture,
                                        FlowDirection.LeftToRight, face, 12, Legend), new Point(12, 8));
-        if (_data.Length < 2) return;
+        if (_data.Length < 2)
+        {
+            // no samples yet: an empty state, never a sample curve
+            ctx.DrawText(new FormattedText("프레임 생성을 켜면 원본과 출력 FPS가 여기에 그려져요.", System.Globalization.CultureInfo.CurrentCulture,
+                                           FlowDirection.LeftToRight, face, 13, Legend), new Point(12, b.Height / 2 - 8));
+            return;
+        }
         double max = Math.Max(30, _data.Max(x => Math.Max(x.src, x.outp)) * 1.15);
         double top = 28, h = b.Height - top - 10;
         Point P(int i, double v) => new(b.Width * i / (_data.Length - 1), top + h * (1 - v / max));

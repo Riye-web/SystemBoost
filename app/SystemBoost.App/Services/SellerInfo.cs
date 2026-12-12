@@ -13,6 +13,9 @@ public sealed record SupportSeller(string Name = "", string Rep = "", string Add
 {
     public bool Empty => new[] { Name, Rep, Address, BizNo, MailOrderNo, Email, Phone, Hours }.All(string.IsNullOrWhiteSpace);
 
+    /// Who sells, where, and how to reach them: without these nothing is sold (★ 플랜, and the site's price page).
+    public bool EnoughToSell => new[] { Name, Address }.All(v => !string.IsNullOrWhiteSpace(v)) && !(string.IsNullOrWhiteSpace(Email) && string.IsNullOrWhiteSpace(Phone));
+
     /// The fields of a seller object; a field that is missing or not a string is empty. Not an object: all empty.
     public static SupportSeller Parse(JsonElement s)
     {

@@ -7,7 +7,7 @@ namespace SystemBoost.App.Services;
 public static class OverclockNotice
 {
     /// The wording's version, kept with every consent in consents.json.
-    public const string Version = "2026-11-18";
+    public const string Version = "2026-12-11";
 
     public const string Icon = "⚠️";
     /// Bold, after the icon.
@@ -17,7 +17,8 @@ public static class OverclockNotice
     public const string Recovery = "SystemBoost는 온도 감시와 자동 복구 기능을 제공하지만, 모든 문제를 막을 수는 없습니다.";
     /// Bold.
     public const string Responsibility = "이 기능을 켜고 사용하는 결정과 그로 인한 결과의 책임은 사용자 본인에게 있습니다.";
-    public const string Exclusion = "단, SystemBoost의 고의 또는 중대한 과실로 생긴 손해는 예외로 합니다.";
+    /// Responsibility and Exclusion are 사용권 계약 제6조의2 제3항, word for word (SystemBoost.Gpu.Tests compares them).
+    public const string Exclusion = "단, 판매자의 고의나 과실로 생긴 손해와 법이 보장하는 사용자의 권리는 예외로 합니다.";
     /// The checkbox.
     public const string Agreement = "위 내용을 읽고 이해했으며, 본인 책임으로 사용하는 데 동의합니다.";
 

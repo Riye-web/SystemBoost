@@ -4,7 +4,7 @@
         x:Class="SystemBoost.App.MainWindow"
         Title="SystemBoost"
         Icon="/Assets/SystemBoost.ico"
-        Width="1600" Height="1000" MinWidth="1280" MinHeight="800"
+        Width="1600" Height="1000" MinWidth="960" MinHeight="540"
         WindowStartupLocation="CenterScreen">
   <Grid ColumnDefinitions="236,*">
     <!-- sidebar -->

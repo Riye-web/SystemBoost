@@ -105,6 +105,7 @@ public sealed partial class WindowsBoostBackend
     {
         if (PowerTestProblem(out var gpu) is { } problem) return (null, problem);
         if (!OcConsent.Valid(gpu!.Name)) return (null, OverclockNotice.NotAgreed + " (바뀐 것 없음)");
+        if (GameCompat.GameCompatGuard.PcWideBlock(GameCompat.CompatFeature.Overclock) is { } running) return (null, running + " (바뀐 것 없음)");
         var e = await _helper.EnsureAsync();
         if (e != null) return (null, e);
         ct.ThrowIfCancellationRequested();
@@ -171,6 +172,7 @@ public sealed partial class WindowsBoostBackend
         {
             if (_s.Backups.Any(b => b.Kind == "oc")) return (null, tested, "오버클럭 / 전력 제한이 켜져 있어서 전력 제한 시험을 건너뛰었어요");
             if (!OcConsent.Valid(gpu.Name)) return (null, tested, OverclockNotice.NotAgreed + " (바뀐 것 없음)");
+            if (GameCompat.GameCompatGuard.PcWideBlock(GameCompat.CompatFeature.Overclock) is { } running) return (null, tested, running + " (바뀐 것 없음)");
             var now = Nvml.Read();
             if (now == null) return (null, tested, "NVIDIA 그래픽카드를 읽지 못해서 전력 제한 시험을 건너뛰었어요");
             _s.Backups.Add(new BoostBackup { Feature = PowerTestId, Kind = "oc", Value = $"{now.PowerNowMw};{now.CoreMHz};{now.MemMHz}" });

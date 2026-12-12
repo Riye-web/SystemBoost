@@ -1,4 +1,6 @@
 using SystemBoost.App.Services;
+using SystemBoost.App.Services.GameCompat;
+using SystemBoost.App.Services.Measure;
 using SystemBoost.App.Services.PcCheck;
 using System;
 using System.Collections.Generic;
@@ -67,7 +69,70 @@ public sealed class FrameGenViewModel : ViewModelBase, IDisposable
     }
 
     private GameWindow? _selectedWindow;
-    public GameWindow? SelectedWindow { get => _selectedWindow; set => Set(ref _selectedWindow, value); }
+    public GameWindow? SelectedWindow
+    {
+        get => _selectedWindow;
+        set { if (Set(ref _selectedWindow, value)) _ = UpdateCompatAsync(); }
+    }
+
+    // ---- protection mode (Services/GameCompat): what the page shows about the chosen game ----------------------
+    // Shown only; the decision that counts is taken again inside FrameGenEngine.Start and every
+    // GameCompatGuard.WatchSeconds while the engine runs, so nothing shown here can be stale in a way that matters.
+    private CompatDetection? _compat;
+    private CompatDecision? _compatDecision;
+    private string _compatLines = "게임 창을 고르면 게임과 안티치트를 확인해요", _compatVerdict = "", _compatStop = "";
+    public string CompatLines { get => _compatLines; private set => Set(ref _compatLines, value); }
+    public string CompatVerdict { get => _compatVerdict; private set => Set(ref _compatVerdict, value); }
+    private bool _compatBlocked;
+    public bool CompatBlocked { get => _compatBlocked; private set => Set(ref _compatBlocked, value); }
+    /// Why protection mode stopped the last run; empty when it did not.
+    public string CompatStopNote { get => _compatStop; private set { if (Set(ref _compatStop, value)) Raise(nameof(HasCompatStopNote)); } }
+    public bool HasCompatStopNote => _compatStop.Length > 0;
+    public CompatDetection? CompatDetection => _compat;
+    public CompatDecision? CompatDecisionNow => _compatDecision;
+    private int _compatAsk;
+
+    private EngineRequest CurrentRequest => EngineRequest.ForRun(Mode, Upscale, Platform.IsWindows ? Capture : "wgc");
+
+    /// Looks at the chosen game again (off the UI thread: it lists processes and services).
+    public async Task UpdateCompatAsync()
+    {
+        int ask = ++_compatAsk;
+        var w = SelectedWindow;
+        if (w == null)
+        {
+            _compat = null; _compatDecision = null;
+            CompatLines = "게임 창을 고르면 게임과 안티치트를 확인해요"; CompatVerdict = ""; CompatBlocked = false;
+            return;
+        }
+        var request = CurrentRequest;
+        var (d, decision) = await Task.Run(() => GameCompatGuard.Check(w, request));
+        if (ask != _compatAsk) return;   // another window was chosen meanwhile
+        ShowCompat(d, decision);
+    }
+
+    private void ShowCompat(CompatDetection? d, CompatDecision decision)
+    {
+        _compat = d;
+        _compatDecision = decision;
+        CompatLines = d == null ? "게임과 안티치트를 확인하지 못했어요" : string.Join("\n", CompatPolicy.Describe(d));
+        CompatBlocked = !decision.Allowed;
+        // frame generation and upscaling have rules of their own: both are shown, the reason is the deciding one's
+        string Line(CompatFeature f) => d == null ? "" :
+            $"{CompatText.Korean(f)}: {(CompatPolicy.Decide(f, d, GameCompatGuard.Db.Revision).Allowed ? "켤 수 있어요" : "막혀 있어요")}";
+        CompatVerdict = (d == null ? "" : Line(CompatFeature.FrameGeneration) + " · " + Line(CompatFeature.Upscaling) + "\n") +
+                        (decision.Allowed ? "지금 설정으로 시작할 수 있어요. " : $"지금 설정으로는 시작하지 않아요({CompatText.Korean(decision.Feature)}). ") + decision.Reason;
+    }
+
+    /// Before the game notice is asked: the reason when protection mode would refuse this start, else null.
+    /// (The engine decides again when it starts; this only spares a notice for a start that cannot happen.)
+    public string? CompatPreCheck()
+    {
+        if (SelectedWindow is not { } w) return null;
+        var (d, decision) = GameCompatGuard.Check(w, CurrentRequest);
+        ShowCompat(d, decision);
+        return decision.Allowed ? null : decision.Reason;
+    }
     private GpuItem? _selectedGpu;
     public GpuItem? SelectedGpu { get => _selectedGpu; set => Set(ref _selectedGpu, value); }
 
@@ -82,13 +147,26 @@ public sealed class FrameGenViewModel : ViewModelBase, IDisposable
         set
         {
             bool changed = Set(ref _mode, value);
-            if (Running && (changed || _fitStopped)) { _fitStopped = _dlssResting = false; _engine.SetMode(value); }   // the same button starts it again
+            if (Running && (changed || _fitStopped))   // the same button starts it again
+            {
+                _fitStopped = _dlssResting = false;
+                if (Fixed(value) is int m) _autoMul = m;
+                _engine.SetMode(value);
+            }
         }
     }
-    private bool _fitStopped;
+    private bool _fitStopped;   // the macOS engine only: it stops generating when the GPU has no room
+    // What "auto" runs at in the Windows engine (native/sbfe2, UserMultiplier): the last multiplier chosen in this
+    // engine run, x2 when there is none. The engine never picks one itself.
+    private int _autoMul = 2;
+    private static int? Fixed(string mode) =>
+        mode.Length > 1 && mode[0] == 'x' && int.TryParse(mode[1..], NumberStyles.None, Inv, out var m) ? m : null;
+    /// The page's options for auto's ceiling and the output rate: only the macOS engine reads them. The Windows
+    /// engine accepts both on its command line and ignores them (output = source x multiplier).
+    public bool ShowPacingOptions => !Platform.IsWindows;
     public const int MinTargetFps = 10, MaxTargetFps = 1000;
     private int _targetFps;
-    /// The output rate the user chose, 0 = follow the monitor. May pass the refresh rate.
+    /// The output rate the user chose, 0 = follow the monitor (macOS engine). May pass the refresh rate.
     public int TargetFps
     {
         get => _targetFps;
@@ -99,7 +177,7 @@ public sealed class FrameGenViewModel : ViewModelBase, IDisposable
     private string _quality = "balanced";
     public string Quality { get => _quality; set => Set(ref _quality, value); }
     private bool _upscale;
-    public bool Upscale { get => _upscale; set => Set(ref _upscale, value); }
+    public bool Upscale { get => _upscale; set { if (Set(ref _upscale, value)) _ = UpdateCompatAsync(); } }
     private double _sharpness = 0.5;
     public double Sharpness
     {
@@ -108,7 +186,7 @@ public sealed class FrameGenViewModel : ViewModelBase, IDisposable
     }
     public string SharpnessText => _sharpness.ToString("0.00", Inv);
     private string _capture = "wgc";
-    public string Capture { get => _capture; set => Set(ref _capture, value); }
+    public string Capture { get => _capture; set { if (Set(ref _capture, value)) _ = UpdateCompatAsync(); } }
     public bool ShowCaptureOption => Platform.IsWindows;
 
     // The choice PC 맞춤 추천 applied (data\fg-choice.json): the page starts from it, as far as the plan allows now.
@@ -182,14 +260,6 @@ public sealed class FrameGenViewModel : ViewModelBase, IDisposable
         catch (Exception) { }
         ShowAfmfWarning = on && Running;
     }
-    public bool ShowLimitOption => Limiter != null;
-    private bool _autoLimit = true;
-    public bool AutoLimit
-    {
-        get => _autoLimit;
-        set { if (Set(ref _autoLimit, value) && !value) _ = EndLimitAsync(); }
-    }
-
     // For a game with DLSS on, chosen from the recorded runs: out/src stayed about 0.75 at auto, 4x and 8x, so
     // more than 2x bought nothing; low quality takes the analysis from 3.11 to 1.22 ms at 1080p on an RTX 3060;
     // and below 20 fps the added delay averaged 113 ms against 28 ms at 40 fps and up. The app cannot see DLSS
@@ -227,11 +297,11 @@ public sealed class FrameGenViewModel : ViewModelBase, IDisposable
     }
 
     /// For the usage statistics: the multiplier in use, 0 while stopped.
-    public int UsageMultiplier => !Running ? 0 : Mode == "auto" ? MaxMul : int.TryParse(Mode.TrimStart('x'), out var m) ? m : 0;
+    public int UsageMultiplier => !Running ? 0 : Mode == "auto" ? (Platform.IsWindows ? _autoMul : MaxMul) : Fixed(Mode) ?? 0;
 
     private bool _running;
     public bool Running { get => _running; private set { if (Set(ref _running, value)) Raise(nameof(StartText)); } }
-    /// Frames are being made right now: not stopped, not resting near the limit, the game in front.
+    /// Frames are being made right now: frame generation or upscaling on, stats coming (the game in front).
     public bool Generating { get; private set; }
     public string StartText => Running ? "중지" : "시작";
     private string _status = "";
@@ -254,6 +324,9 @@ public sealed class FrameGenViewModel : ViewModelBase, IDisposable
     private string _autoReason = "";
     public string AutoReason { get => _autoReason; private set { if (Set(ref _autoReason, value)) Raise(nameof(HasAutoReason)); } }
     public bool HasAutoReason => _autoReason.Length > 0;
+
+    // ---- the macOS engine (native/framegen-mac): it fills the monitor in auto, caps the output at the refresh rate
+    // and follows a chosen output rate. Its reasons are below; the Windows engine has one of its own (OverRefreshText).
 
     /// Auto shows a new image every `divider` refreshes, so the gaps between images stay equal.
     /// Empty when every refresh gets one: the output simply matches the monitor.
@@ -281,23 +354,6 @@ public sealed class FrameGenViewModel : ViewModelBase, IDisposable
         return $"모니터가 {hz.ToString("0", Inv)}Hz라 출력은 {hz.ToString("0", Inv)}fps까지 나와요. 더 뽑으려면 '출력 프레임'에서 고르세요";
     }
 
-    /// The engine rests while the game alone is within 13% of the limit (the monitor, or the chosen output
-    /// rate): generated frames go on screen only when they are 15% more than the game's own, and there
-    /// they cannot be. It starts by itself under IdleResumeShare of the limit (native/framegen/src/GpuFit.h, NearLimit).
-    public const double IdleResumeShare = 0.80;
-    public static string IdleReasonText(int target, double refreshHz, double srcFps)
-    {
-        double limit = target > 0 ? target : Math.Round(refreshHz);
-        if (limit <= 0) return "";
-        string src = srcFps.ToString("0", Inv), resume = (limit * IdleResumeShare).ToString("0", Inv);
-        return target > 0
-            ? $"게임이 이미 {src}fps로 나와요. 고른 출력 {target}fps까지 더할 프레임이 거의 없어서 프레임 생성을 쉬고 게임 화면을 그대로 보여 주고 있어요. 게임이 {resume}fps 아래로 내려가면 자동으로 다시 켜져요"
-            : $"게임이 이미 {src}fps로 나와요. 모니터 {limit.ToString("0", Inv)}Hz까지 더할 프레임이 거의 없어서 프레임 생성을 쉬고 게임 화면을 그대로 보여 주고 있어요. 게임이 {resume}fps 아래로 내려가면 자동으로 다시 켜져요";
-    }
-
-    /// A trial run: the engine generates without showing and counts, and shows only what beats the game alone.
-    public const string TrialReason = "프레임 생성이 게임 혼자일 때보다 프레임을 더 내는지 화면에 내보내지 않고 재고 있어요. 더 낼 때만 화면에 내보내요";
-
     /// What a chosen rate becomes: the source times the multiplier limits it, and a monitor shows
     /// only its refresh rate however many frames are made.
     public static string TargetReasonText(int target, double refreshHz, double srcFps, int mode, int maxMul)
@@ -315,94 +371,30 @@ public sealed class FrameGenViewModel : ViewModelBase, IDisposable
         return string.Join(" · ", parts);
     }
 
-    // A game that fills the GPU leaves generation no room. The engine stops rather than slow the game
-    // down; the game's rate, read with nothing generated, then sets a driver limit that leaves room,
-    // and generation starts again. 30 of 40 fps left room for 2x (tests/results/lowend.txt).
-    private const double LimitShare = 0.75;
-    private const double LowestShare = 0.9;    // a limit this close to the game's rate frees next to nothing
-    private const int MinLimitFps = 20, MaxLimitSteps = 2;
-    private const double LimitReached = 1.15;  // the driver holds a rate a little over its number
-    private const int RecoverMs = 1000, ReadMs = 2000, ApplyMs = 1500;
-    private readonly List<double> _aloneFps = new();
-    private bool _makingRoom, _limitWaitsRestart;
-    private int _limitFps, _limitSteps;
-    private string _limitExe = "", _limitNote = "";
-
-    private async Task MakeRoomAsync()
+    /// The Windows engine (native/sbfe2, OutputScheduler.h) sends source x multiplier and waits for no refresh, so
+    /// the output can pass the monitor's rate; the monitor still shows only its refresh rate. multiplier: the one
+    /// in force (the stats line's "mode").
+    public static string OverRefreshText(double refreshHz, double srcFps, int multiplier)
     {
-        if (Limiter is not { } limiter || !AutoLimit || Upscale || _makingRoom) return;
-        _makingRoom = true;
-        try
-        {
-            _limitNote = "게임 프레임을 재서 GPU 여유를 만들고 있어요";
-            await Task.Delay(RecoverMs);    // the game takes its frames back
-            _aloneFps.Clear();
-            await Task.Delay(ReadMs);
-            if (!Running || !_fitStopped) return;
-            if (_aloneFps.Count == 0) { _limitNote = ""; return; }  // the game is behind another window
-            double alone = _aloneFps.Average();
-            int fps = Math.Max(MinLimitFps, (int)(alone * LimitShare));
-            if (_limitSteps >= MaxLimitSteps || fps > alone * LowestShare)
-            {
-                await EndLimitAsync();
-                _limitNote = $"게임이 {alone.ToString("0", Inv)}fps라 더 제한할 수 없어요. 게임 그래픽 설정을 낮춘 뒤 다시 눌러 보세요";
-                return;
-            }
-            if (string.IsNullOrEmpty(ResourceManagers.GameProcess)) { _limitNote = ""; return; }   // the game's window is gone
-            var exe = ResourceManagers.GameProcess + ".exe";
-            // on the disk before in the driver: a crash or a power cut in between cannot leave the game limited
-            var (recordError, recorded) = await FrameGenEngine.RecordDriverLimitAsync(exe, fps);
-            if (recordError != null) { _limitNote = recordError; return; }
-            var error = await limiter.LimitGameAsync(exe, fps);
-            if (error != null)
-            {
-                if (recorded) await FrameGenEngine.ForgetDriverLimitAsync(exe, fps);
-                _limitNote = error;
-                return;
-            }
-            _limitFps = fps;
-            _limitExe = exe;
-            _limitSteps++;
-            await Task.Delay(ApplyMs);
-            _aloneFps.Clear();
-            await Task.Delay(ReadMs);
-            if (!Running) { await EndLimitAsync(); return; }
-            if (!_fitStopped) return;
-            if (_aloneFps.Count > 0 && _aloneFps.Average() > fps * LimitReached)
-            {   // measured: the driver reads a limit when a program starts, so this holds for the next start
-                _limitWaitsRestart = true;
-                _limitNote = $"{fps}fps 제한은 게임을 다시 켜야 적용돼요. 게임을 껐다 켠 뒤 이 화면에서 시작을 누르세요";
-                return;
-            }
-            _fitStopped = false;
-            _engine.SetMode(Mode);
-        }
-        finally { _makingRoom = false; }
+        if (multiplier < 2 || refreshHz <= 0 || srcFps * multiplier <= refreshHz * 1.05) return "";
+        double hz = Math.Round(refreshHz);
+        return $"모니터가 {hz.ToString("0", Inv)}Hz라 화면에는 초당 {hz.ToString("0", Inv)}장까지만 보여요. " +
+               $"원본 {srcFps.ToString("0", Inv)}fps의 {multiplier}배 가운데 넘는 프레임은 표시되지 않고 GPU만 더 써요. 배수를 낮춰도 돼요";
     }
 
-    private async Task EndLimitAsync()
-    {
-        if (_limitFps == 0 || Limiter is not { } limiter) return;
-        var exe = _limitExe;
-        _limitFps = _limitSteps = 0;
-        _limitExe = "";
-        _limitWaitsRestart = false;
-        await limiter.EndGameLimitAsync();
-        // and checked against the record: what this game's profile still holds of ours goes back, then the record goes
-        var failed = await FrameGenEngine.RestoreDriverSettingsAsync(onlyExe: exe);
-        if (failed != null) Status = string.Format(LimitNotRestored, failed);
-    }
-
-    private const string LimitNotRestored =
-        "알림: 게임의 드라이버 프레임 제한을 되돌리지 못했어요 ({0}). 앱을 다시 켤 때 다시 해 봐요. 바로 풀려면 NVIDIA 앱에서 이 게임의 '최대 프레임 속도'를 끄세요";
-
-    // What an earlier run left in a driver profile (the app crashed, the PC lost power): back at the start.
+    // A driver frame limit set by 0.8.22 or earlier (they limited the game when their engine stopped for want of GPU
+    // room; this engine never stops itself, so nothing sets one now) may still be in a driver profile after a crash
+    // or a power cut: it goes back at the start.
     private async Task RestoreLimitAtStartAsync()
     {
         var failed = await FrameGenEngine.RestoreAtStartup();
         if (failed != null) Status = string.Format(LimitNotRestored, failed);
     }
 
+    private const string LimitNotRestored =
+        "알림: 게임의 드라이버 프레임 제한을 되돌리지 못했어요 ({0}). 앱을 다시 켤 때 다시 해 봐요. 바로 풀려면 NVIDIA 앱에서 이 게임의 '최대 프레임 속도'를 끄세요";
+
+    // the macOS engine only ({"type":"fit","stopped":true})
     private const string StoppedReason =
         "GPU 여유가 없어 프레임 생성을 멈추고 게임 화면을 그대로 보여 주고 있어요. 게임 프레임을 지금의 4분의 3쯤으로 제한하거나 그래픽 설정을 낮춘 뒤, 2배부터 다시 눌러 보세요";
 
@@ -441,7 +433,7 @@ public sealed class FrameGenViewModel : ViewModelBase, IDisposable
         if (Platform.IsWindows) _ = RestoreLimitAtStartAsync();
         _engine.Stats += OnStats;
         _engine.Stalled += () => Status = "오류: " + StalledText;
-        _engine.FitStopped += () => { _fitStopped = _stoppedInSession = true; _ = MakeRoomAsync(); };
+        _engine.FitStopped += () => _fitStopped = _stoppedInSession = true;   // the macOS engine only
         _statsWatch.Tick += (_, _) => ClearStaleStats();
         _engine.Ready += r =>
         {
@@ -452,9 +444,22 @@ public sealed class FrameGenViewModel : ViewModelBase, IDisposable
         };
         _engine.Message += (type, msg) =>
         {
-            _waitNotice = msg.StartsWith(NotInFront) || msg == NoFrames;
+            _waitNotice = msg.StartsWith(NotInFront) || msg == NoFrames || EngineWords.Passing(msg);
             Status = (type == "error" ? "오류: " : "알림: ") + Friendly(msg);
         };
+        // protection mode stopped the run: CompatStopPlan's steps (the engine's Stop and Exited do the engine, its
+        // window and the cursor; the page sets no driver frame limit any more)
+        _engine.CompatStopped += reason =>
+        {
+            foreach (var step in CompatStopPlan.For(driverLimitSet: false))
+                switch (step)
+                {
+                    case StopStep.ShowReason: CompatStopNote = reason; Status = "중지: " + reason; break;
+                    case StopStep.NoAutoRestart: _compatStopped = true; _restart = false; break;
+                    case StopStep.RecheckGame: _ = UpdateCompatAsync(); break;
+                }
+        };
+        _engine.CompatRefused += reason => Status = "프레임 생성을 켜지 않았어요: " + reason;
         _engine.Exited += () =>
         {
             EndSession();
@@ -463,9 +468,12 @@ public sealed class FrameGenViewModel : ViewModelBase, IDisposable
             ShowAfmfWarning = false;
             AutoReason = "";
             ResourceManagers.GameProcess = null;
+            if (_compatStopped)
+            {
+                _compatStopped = _restart = false;
+                return;
+            }
             if (!Status.StartsWith("오류")) Status = "중지됨";
-            if (_limitWaitsRestart) Status = $"게임을 다시 켜면 {_limitFps}fps 제한이 적용돼요. 앱을 닫으면 원래대로 돌아가요";
-            else _ = EndLimitAsync();
             if (_restart) { _restart = false; Toggle(); }
         };
     }
@@ -508,6 +516,11 @@ public sealed class FrameGenViewModel : ViewModelBase, IDisposable
         "DXGI는 캡처에서 숨긴 최상위 창으로 게임 전체를 덮어서, 안티치트가 핵 오버레이로 보고 계정을 정지할 수 있어요(실제 안티치트에서 시험하지 않았어요). " +
         "앱이 혼자 바꾸지 않아요. 위험을 알고 쓰려면 '캡처 방식'에서 DXGI를 고른 뒤 다시 시작하세요";
 
+    // native/sbfe2 (Session.cpp, Reconnect): the capture ended during a run and could not start again within 10 s.
+    public const string CaptureEndedText =
+        "게임 화면 캡처가 끊긴 뒤 10초 안에 다시 연결하지 못해서 프레임 생성을 멈췄어요. 게임 창이 그대로 있으면 다시 시작해 보세요";
+    public static bool CaptureEnded(string msg) => msg.Contains("_failed: capture ended", StringComparison.Ordinal);
+
     // The app ends a silent engine after FrameGenEngine.StallSeconds; with the app held up, the engine ends itself.
     private const string StalledText =
         "프레임 생성 엔진이 멈춰서 껐어요. 게임 위에 남은 창을 없애고 커서를 원래대로 돌렸어요. 다시 시작해도 되풀이되면 품질을 낮춰 보세요";
@@ -515,7 +528,9 @@ public sealed class FrameGenViewModel : ViewModelBase, IDisposable
     // The engine reports in English; every Mac user meets the first one on the first run.
     private static string Friendly(string msg)
     {
+        if (CaptureEnded(msg)) return CaptureEndedText;
         if (msg.StartsWith(WgcFailed)) return WgcFailedText;
+        if (EngineWords.Korean(msg) is { } known) return known;
         if (msg.StartsWith("screen recording permission"))
             return "화면 기록 권한이 필요해요. 시스템 설정 → 개인정보 보호 및 보안 → 화면 기록(또는 화면 및 시스템 오디오 녹음)에서 SystemBoost를 켠 뒤 앱을 다시 열어 주세요. 이미 켜져 있는데 이 문구가 나오면 목록에서 SystemBoost를 골라 − 버튼으로 지우고, 앱을 다시 열어 허용해 주세요. 업데이트 뒤에 생길 수 있어요.";
         if (msg == NoFrames) return "고른 창의 화면이 들어오지 않아요. 게임 화면이 멈춰 있거나 다른 창을 고른 것일 수 있어요. 게임이 보이는 창을 고르세요";
@@ -532,23 +547,22 @@ public sealed class FrameGenViewModel : ViewModelBase, IDisposable
         _restart = true;
         _engine.Stop();
     }
-    private bool _restart;
+    private bool _restart, _compatStopped;
 
     public void Toggle()
     {
         if (Running) { _engine.Stop(); return; }
+        if (Services.Measure.MeasureRunner.Busy) { Status = "'실제 게임 측정'이 돌고 있어요. 측정이 끝난 뒤 시작해 주세요"; return; }
         if (SelectedWindow == null) { Status = "게임 창을 먼저 고르세요"; return; }
         var o = new FrameGenOptions(Mode, MaxMul, Quality, Upscale, Sharpness, SelectedGpu?.Value ?? "same", Capture, TargetFps);
         try
         {
-            _engine.Start(SelectedWindow.Id, o);
+            _engine.Start(SelectedWindow, o);   // protection mode decides inside; a block throws below
+            CompatStopNote = "";
             ResourceManagers.GameProcess = ResourceManagers.ProcessOfWindow(SelectedWindow);
-            if (_limitFps > 0 && !string.Equals(_limitExe, ResourceManagers.GameProcess + ".exe", StringComparison.OrdinalIgnoreCase))
-                _ = EndLimitAsync();
-            _limitWaitsRestart = _dlssResting = false;
+            _dlssResting = false;
             _dlssSince = 0;
-            _limitSteps = _limitFps > 0 ? 1 : 0;
-            _limitNote = "";
+            _autoMul = Fixed(Mode) ?? 2;   // a new engine run: auto starts at x2
             Running = true;
             _lastStats = Environment.TickCount64;
             _statsWatch.Start();
@@ -559,6 +573,11 @@ public sealed class FrameGenViewModel : ViewModelBase, IDisposable
             _genSec = _genSrc = _genOut = 0; _stoppedInSession = _fitStopped = false;
             _ = CheckAfmfAsync();
         }
+        catch (GameCompatBlockedException b)
+        {
+            Status = "켜지 않았어요: " + b.Message;
+            _ = UpdateCompatAsync();
+        }
         catch (Exception e) { Status = "오류: " + e.Message; }
     }
 
@@ -566,35 +585,33 @@ public sealed class FrameGenViewModel : ViewModelBase, IDisposable
     {
         _lastStats = Environment.TickCount64;
         if (_waitNotice && s.SrcFps > 0) { _waitNotice = false; Status = _runLine; }
-        bool own = s.Idle || s.Trial;   // resting or a trial run: the game is on screen as it is
-        Generating = (s.Mode != 1 && !own) || Upscale;
+        // The engine never rests, runs a hidden trial or takes its window away by itself: what it sends is on screen
+        // while frame generation is on (the stats' "idle" and "trial" are always false, still read by the parser).
+        bool on = s.Mode != 1 || Upscale;
+        Generating = on;
         SrcFps = s.SrcFps.ToString("0", Inv);
-        OutFps = (own ? s.SrcFps : s.OutFps).ToString("0", Inv);   // its own frames are what comes out
-        Multiplier = own ? "1.00" : s.Multiplier.ToString("0.00", Inv);
+        OutFps = s.OutFps.ToString("0", Inv);
+        Multiplier = s.Multiplier.ToString("0.00", Inv);
         Latency = s.AddedLatencyMs.ToString("0.0", Inv);
         GenMs = s.GenMs.ToString("0.0", Inv);
         AnalyzeMs = s.AnalyzeMs.ToString("0.0", Inv);
         Late = s.Late.ToString(Inv);
         Transfer = s.TransferMs > 0 ? s.TransferMs.ToString("0.0", Inv) : "—";
-        History.Add((s.SrcFps, own ? s.SrcFps : s.OutFps));
+        History.Add((s.SrcFps, s.OutFps));
         if (History.Count > 60) History.RemoveAt(0);
         HistoryChanged?.Invoke();
-        if (_fitStopped) _aloneFps.Add(s.SrcFps);
         UpdateDlssRest(s.SrcFps);
-        var reason = s.Mode == 1 ? (_fitStopped ? (_limitNote != "" ? _limitNote : StoppedReason) : _dlssResting ? DlssRestReason : "")
-            : s.Idle ? IdleReasonText(TargetFps, s.RefreshHz, s.SrcFps)
-            : s.Trial ? TrialReason
+        AutoReason = s.Mode == 1 ? (_fitStopped ? StoppedReason : _dlssResting ? DlssRestReason : "")
+            : Platform.IsWindows ? OverRefreshText(s.RefreshHz, s.SrcFps, s.Mode)
             : TargetFps > 0 ? TargetReasonText(TargetFps, s.RefreshHz, s.SrcFps, s.Mode, MaxMul)
             : s.Mode != 0 ? CapReasonText(s.RefreshHz, s.SrcFps, s.Mode)
             : s.Divider > 1 ? AutoReasonText(s.RefreshHz, s.Divider) : MonitorReasonText(s.RefreshHz, s.SrcFps, MaxMul);
-        var limited = s.Mode != 1 && _limitFps > 0 ? $"GPU 여유를 만들려고 게임을 {_limitFps}fps로 제한했어요. 프레임 생성을 끄면 원래대로 돌아가요" : "";
-        AutoReason = limited != "" && reason != "" ? limited + " · " + reason : limited + reason;
         _first ??= s;
         if (_last != null)
         {
             double sec = Math.Max(0, s.ActiveSec - _last.ActiveSec);
             _latencyMsSec += s.AddedLatencyMs * sec;
-            if ((s.Mode != 1 && !own) || Upscale)
+            if (on)
             {
                 _genSec += sec;
                 _genSrc += s.SrcFrames - _last.SrcFrames;

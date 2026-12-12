@@ -69,7 +69,8 @@ public sealed class PremiumPage : UserControl
     private static string IdOf(string tier, string period, int seats) =>
         (tier == "premium" ? "" : tier + "_") + period + (seats > 1 ? "_x" + seats : "");
     private readonly Button _buyBtn = Ui.Button("결제 준비 중", "primary");
-    private System.Collections.Generic.Dictionary<string, System.Collections.Generic.HashSet<string>> _methods = new() { ["card"] = new(), ["manual"] = new() };
+    private SalesState _sales = SalesState.Unknown;   // nothing is open until the server says so
+    private readonly TextBlock _saleNote = Ui.Text("", "muted", wrap: true);
     private string _method = "card";
     private readonly StackPanel _methodP = new() { Orientation = Orientation.Horizontal };
     private readonly Border _methodBox = new() { HorizontalAlignment = HorizontalAlignment.Left, IsVisible = false };
@@ -81,7 +82,10 @@ public sealed class PremiumPage : UserControl
     private readonly TextBlock _orderCode = Ui.Text("", "big");
     private readonly TextBlock _orderSub = Ui.Text("", "muted", wrap: true);
     private readonly TextBlock _keyNote = Ui.Text("", "muted", wrap: true);
-    private readonly Border _buyCard;   // shown only while something is on sale
+    private readonly Border _buyCard;   // always there: the prices ship with the app; closed, it says nothing is sold now
+    private readonly TextBlock _notSold = Ui.Text("", "label", wrap: true);
+    private readonly Control _beforePaying = PurchaseInfo.BeforePaying();   // seller, agreement, withdrawal and minors notice
+    private bool _seller;   // the seller's details are known (SellerInfo.EnoughToSell): without them nothing is sold
     private readonly Border _keyCard;
     private readonly StackPanel _tierP = new() { Orientation = Orientation.Horizontal };
     private readonly StackPanel _periodP = new() { Orientation = Orientation.Horizontal };
@@ -89,29 +93,10 @@ public sealed class PremiumPage : UserControl
     private readonly Border _seatsBox = new() { HorizontalAlignment = HorizontalAlignment.Left, IsVisible = false };
     private readonly TextBlock _bundleNote = Ui.Text("", "muted", wrap: true);
 
-    // Must match License.UltraOnly and License.BizOnly. windowsOnly: macOS does not allow these, see MacBoostBackend.
-    // Biz adds only Windows features, so a Mac shows no Biz column and sells no Biz.
-    internal sealed record PlanRow(string Feature, string Free, string Premium, string Ultra, string Biz, bool WindowsOnly);
-    private static readonly PlanRow[] AllRows =
-    {
-        new("프레임 생성 배수", "2배", "자동 · 2 · 3 · 4배", "자동 · 2 · 3 · 4 · 6 · 8배", "자동 · 2 · 3 · 4 · 6 · 8배", false),
-        new("품질 모드", "저사양 · 성능 · 균형", "저사양 · 성능 · 균형 · 품질", "저사양 · 성능 · 균형 · 품질", "저사양 · 성능 · 균형 · 품질", false),
-        new("업스케일링 + 선명화", "●", "●", "●", "●", false),
-        new("게임 부스트", "●", "●", "●", "●", false),
-        new("모니터링 · 벤치마크", "●", "●", "●", "●", false),
-        new("자원 분배 (사용량 그래프 · 우선/낮춤)", "●", "●", "●", "●", false),
-        new("자원 분배 · CPU 최대 사용량 제한", "—", "●", "●", "●", true),
-        new("듀얼 GPU (내장 + 외장 그래픽이 모두 있는 PC만)", "—", "—", "●", "●", false),
-        new("게임별 자동 최적화 (측정해서 효과 있는 것만)", "—", "—", "●", "●", true),
-        new(AmdBuild.DriverFeatures ? "GPU 오버클럭 / 전력 제한 (Windows, NVIDIA · AMD)" : "GPU 오버클럭 / 전력 제한 (Windows, NVIDIA만)", "—", "—", "●", "●", true),
-        new("PC 맞춤 추천 (사양 측정 · 벤치마크 · 한 번에 적용)", "—", "—", "●", "●", true),
-        new("방송 모드 (방송 프로그램 우선 · 방송 중 알림 끄기)", "—", "—", "—", "●", true),
-        new("업무 모드 (화상 회의 · 업무 프로그램 우선)", "—", "—", "—", "●", true),
-        new("시작 프로그램 정리", "—", "—", "—", "●", true),
-    };
-    internal static readonly PlanRow[] Rows = AllRows.Where(r => Platform.IsWindows || !r.WindowsOnly).ToArray();
+    // The rows: Services/Plans/PlanMatrix.cs (checked against PlanRules by SystemBoost.Plans.Tests; the site reads it too).
+    internal static readonly PlanRow[] Rows = PlanMatrix.Rows(Platform.IsWindows).ToArray();
     internal static bool SellsBiz => Platform.IsWindows;
-    internal const string BoostRow = "게임 부스트";
+    internal const string BoostRow = PlanMatrix.BoostRow;
     private readonly bool _boostReady;
 
     private Control ReferralCard()
@@ -160,17 +145,25 @@ public sealed class PremiumPage : UserControl
         status.Children.Add(_state);
         status.Children.Add(_stateSub);
         root.Children.Add(Ui.Card(status));
+        var blocked = PurchaseInfo.BlockedGames();   // before any price: where the paid features do not work
+        blocked.Margin = new Thickness(0, 12);
+        root.Children.Add(blocked);
         _priceCard.Child = _priceP;
         _priceCard.Classes.Add("tile");
         _priceCard.Padding = new Thickness(16);
         _priceCard.IsVisible = false;
         root.Children.Add(_priceCard);
+        _subCard.Child = _subP;
+        _subCard.Classes.Add("tile");
+        _subCard.Padding = new Thickness(16);
+        _subCard.IsVisible = false;
+        root.Children.Add(_subCard);
 
         // comparison
-        var table = new Grid { ColumnDefinitions = new ColumnDefinitions(SellsBiz ? "*,110,170,170,170" : "*,140,190,190") };
+        var table = new Grid { ColumnDefinitions = new ColumnDefinitions(SellsBiz ? "*,150,195,195,195" : "*,150,195,195") };
         void Cell(string text, int row, int col, bool head = false, bool accent = false)
         {
-            var t = Ui.Text(text, head ? "h2" : "label");
+            var t = Ui.Text(text, head ? "h2" : "label", wrap: true);   // a small window leaves the first column little room
             if (accent) t.Foreground = new SolidColorBrush(Color.Parse("#FF7A1A"));
             if (text is "—" or "준비 중") t.Foreground = new SolidColorBrush(Color.Parse("#5D5C60"));
             var b = new Border { Child = t, Padding = new Thickness(0, 10), BorderBrush = new SolidColorBrush(Color.Parse("#232327")),
@@ -196,7 +189,9 @@ public sealed class PremiumPage : UserControl
 
         // buy
         var buy = new StackPanel { Spacing = 12 };
-        buy.Children.Add(Ui.Text("구독하기", "h2"));
+        buy.Children.Add(Ui.Text("가격", "h2"));
+        _notSold.Foreground = new SolidColorBrush(Color.Parse("#FF7A1A"));
+        buy.Children.Add(_notSold);
         var tierBox = new Border { Child = _tierP, HorizontalAlignment = HorizontalAlignment.Left };
         tierBox.Classes.Add("segbox");
         var tiers = SellsBiz ? new[] { ("premium", "프로"), ("ultra", "울트라"), ("biz", "산업 (모든 기능)") }
@@ -258,8 +253,9 @@ public sealed class PremiumPage : UserControl
             _methodP.Children.Add(t);
         }
         buy.Children.Add(_methodBox);
+        buy.Children.Add(_saleNote);
         buy.Children.Add(_methodNote);
-        buy.Children.Add(PurchaseInfo.BeforePaying());   // seller, agreement, withdrawal and minors notice before paying (PurchaseInfo.cs)
+        buy.Children.Add(_beforePaying);
         _buyBtn.HorizontalAlignment = HorizontalAlignment.Left;
         _buyBtn.IsEnabled = false;
         _buyBtn.Click += async (_, _) => await Buy();
@@ -328,7 +324,7 @@ public sealed class PremiumPage : UserControl
         _orderPanel.Children.Add(_otherOrders);   // a new order never replaces one still waiting: each is listed
         buy.Children.Add(_orderPanel);
         _buyCard = Ui.Card(buy);
-        _buyCard.IsVisible = false;
+        ShowSale();   // nothing is open until the server has answered
         root.Children.Add(_buyCard);
 
         // key
@@ -440,6 +436,7 @@ public sealed class PremiumPage : UserControl
         ShowPending();
         AttachedToVisualTree += async (_, _) => await LoadShop();   // links may change in the dashboard
         AttachedToVisualTree += async (_, _) => await LoadPriceNotice();
+        AttachedToVisualTree += async (_, _) => await LoadPayStatus();
         AttachedToVisualTree += async (_, _) => await LoadTicket();
         AttachedToVisualTree += async (_, _) => await License.CheckStoppedAsync();   // an order approved after it stopped being watched
     }
@@ -457,28 +454,36 @@ public sealed class PremiumPage : UserControl
         // 기간 연장 of a key that does not renew by itself: a bank-transfer order continues from the key's end, a card
         // subscription starts on the day it is paid
         int rank = tier switch { "biz" => 3, "ultra" => 2, _ => 1 };
-        if (rank == PlanStatus.Rank && PlanStatus.CanExtend && _methods["manual"].Contains(PlanId)) { _method = "manual"; UpdateBuy(); }
-        var target = _buyCard.IsVisible ? _buyCard : _keyCard;
-        Avalonia.Threading.Dispatcher.UIThread.Post(target.BringIntoView, Avalonia.Threading.DispatcherPriority.Background);
+        if (rank == PlanStatus.Rank && PlanStatus.CanExtend && _sales.Manual.Contains(PlanId)) { _method = "manual"; UpdateBuy(); }
+        Avalonia.Threading.Dispatcher.UIThread.Post(_buyCard.BringIntoView, Avalonia.Threading.DispatcherPriority.Background);
     }
 
     private async System.Threading.Tasks.Task LoadShop()
     {
-        var (reachable, methods) = await License.GetShopStatusAsync();
-        _methods = methods;
+        var info = Support.InfoAsync();
+        _sales = await License.GetSalesStateAsync();
+        _seller = (await info) is { Reachable: true } i && i.Seller.EnoughToSell;
         UpdateBuy();
-        bool closed = methods["card"].Count == 0 && methods["manual"].Count == 0;
-        _buyCard.IsVisible = !closed || License.Pending != null;   // an open order stays reachable
+        ShowSale();
+    }
+
+    private void ShowSale()
+    {
+        bool closed = !_sales.AnyOpen || !_seller;
+        _saleNote.Text = "판매 상태: " + _sales.Label + (_sales.Note.Length > 0 ? " · 판매자 안내: " + _sales.Note : "");
+        _saleNote.IsVisible = !closed;
+        _notSold.IsVisible = closed;
+        _notSold.Text = "지금은 팔지 않아요. 아래는 앱에 들어 있는 가격이고, 판매를 시작할 때 바뀔 수 있어요." +
+                        (_sales.AnyOpen && !_seller ? " 판매자 정보(상호, 주소, 연락처)를 확인하지 못하면 결제를 열지 않아요." : "");
+        _beforePaying.IsVisible = !closed;
         _keyNote.IsVisible = closed;
-        _keyNote.Text = reachable || !License.ServerConfigured
-            ? "지금은 구매할 수 없어요. 키를 받았다면 여기에 등록하세요."
-            : "서버에 연결하지 못했어요. 키를 받았다면 여기에 등록하세요.";
+        _keyNote.Text = _sales.AnyOpen ? "키를 받았다면 여기에 등록하세요." : _sales.ClosedText();
     }
 
     private void UpdateBuy()
     {
         // a bundle is yearly and only while the shop sells it for this tier
-        var bundles = SeatChoices.Where(n => n > 1 && _plan == "yearly" && _methods["manual"].Contains(IdOf(_tier, _plan, n))).ToHashSet();
+        var bundles = SeatChoices.Where(n => n > 1 && _plan == "yearly" && _sales.Manual.Contains(IdOf(_tier, _plan, n))).ToHashSet();
         if (_seats > 1 && !bundles.Contains(_seats)) _seats = 1;
         _seatsBox.IsVisible = bundles.Count > 0;
         foreach (var t in _seatsP.Children.OfType<ToggleButton>())
@@ -489,25 +494,25 @@ public sealed class PremiumPage : UserControl
         }
         _bundleNote.IsVisible = _seats > 1;
         _bundleNote.Text = $"PC마다 쓸 키 {_seats}개를 받아요. 키 하나는 PC 한 대에 넣고, 회사나 가족처럼 구매자가 관리하는 PC에만 써요. 묶음은 계좌이체 · 직접 결제로 사는 연간 키이고 할인 티켓은 쓸 수 없어요.";
-        var card = _methods["card"].Contains(PlanId);
-        var manual = _methods["manual"].Contains(PlanId);
+        var card = _sales.Card.Contains(PlanId);
+        var manual = _sales.Manual.Contains(PlanId);
         if (_method == "card" && !card && manual) _method = "manual";      // fall back to what is open for this plan
         if (_method == "manual" && !manual && card) _method = "card";
         _methodBox.IsVisible = card && manual;                              // choice only when both are open
         foreach (var t in _methodP.Children.OfType<ToggleButton>()) t.IsChecked = (string?)t.Tag == _method;
-        var open = _method == "card" ? card : manual;
+        var open = _seller && (_method == "card" ? card : manual);
         // a running card subscription changes its plan instead of starting a second one next to it
         bool change = _method == "card" && _seats == 1 && License.SubscriptionActive;
         Disarm(_buyBtn);
         _buyBtn.IsEnabled = open;
-        _buyBtn.Content = !open ? "결제 준비 중" : change ? "구독 플랜 바꾸기" : _method == "card" ? "카드로 결제하기" : "결제하기";
+        _buyBtn.Content = !open ? (card || manual ? "판매자 정보 확인 못 함" : _sales.ClosedButton(PlanId)) : change ? "구독 플랜 바꾸기" : _method == "card" ? "카드로 결제하기" : "결제하기";
         _ticketBox.IsVisible = _ticketPercent > 0 && open && _method == "manual" && _seats == 1;   // a card checkout and a bundle cannot take it
         ShowPrice();
         _methodNote.IsVisible = open;
         if (change)
             _methodNote.Text = "지금 쓰는 카드 구독의 플랜을 바꿔요. 구독이 하나 더 생기지 않고, 새 플랜의 키는 몇 분 안에 자동으로 받아 와요. 금액 차이는 카드 결제 서비스가 정산해요.";
         else if (_method == "card")
-            _methodNote.Text = "카드를 등록하면 해지할 때까지 기간마다 자동으로 결제되고, 앱을 켜면 새 기간의 키를 자동으로 받아 와요. 해지는 '고객센터 → 구독 관리'나 결제 메일의 구독 관리 링크에서 언제든 할 수 있어요. " +
+            _methodNote.Text = "카드를 등록하면 해지할 때까지 기간마다 자동으로 결제되고, 앱을 켜면 새 기간의 키를 자동으로 받아 와요. 해지는 '고객센터 → 구독 관리'나 결제할 때 안내한 구독 관리 페이지에서 언제든 할 수 있어요. " +
                               "카드 구독은 결제한 날부터 시작해요(지금 키의 남은 기간은 더해지지 않아요).";
         else
         {
@@ -556,8 +561,8 @@ public sealed class PremiumPage : UserControl
 
     private async System.Threading.Tasks.Task Open(string url)
     {
-        var top = TopLevel.GetTopLevel(this);
-        if (top != null) await top.Launcher.LaunchUriAsync(new Uri(url));
+        // the address comes from the server (or from the orders kept on this PC): only https goes to the browser
+        if (!await Ui.OpenUrl(this, url)) _buyMsg.Text = "결제 페이지를 열지 못했어요. 주소가 올바르지 않거나 브라우저가 열리지 않았어요. 주문은 그대로 있으니 '결제 페이지 다시 열기'를 눌러 보고, 계속 이러면 고객센터로 알려 주세요.";
     }
 
     private async System.Threading.Tasks.Task LoadTicket()
@@ -642,7 +647,7 @@ public sealed class PremiumPage : UserControl
         Disarm(_buyBtn);
         _buyBtn.IsEnabled = false;
         _buyMsg.Text = "주문을 만드는 중…";
-        var (code, url, err) = await License.CreateOrderAsync(PlanId, _method, UseTicket);
+        var (code, url, err) = await License.CreateOrderAsync(PlanId, _method, UseTicket, _price.Text ?? "");
         UpdateBuy();
         if (code == null || url == null) { _buyMsg.Text = err ?? "주문을 만들지 못했어요."; return; }
         _shown = code;
@@ -693,6 +698,35 @@ public sealed class PremiumPage : UserControl
         }
         _priceP.Children.Add(row);
         _priceP.Children.Add(msg);
+    }
+    private readonly Border _subCard = new();
+    private readonly StackPanel _subP = new() { Spacing = 8 };
+
+    // A subscription paid through a payment company: its state, the next charge (date and amount), and links to the
+    // self-service page where it is cancelled and its payment history (with the company's receipts) is shown.
+    private async System.Threading.Tasks.Task LoadPayStatus()
+    {
+        var s = await License.GetPayStatusAsync();
+        _subP.Children.Clear();
+        _subCard.IsVisible = s != null;
+        if (s == null) return;
+        _subP.Children.Add(Ui.Text("구독", "h2"));
+        foreach (var line in s.Lines()) _subP.Children.Add(Ui.Text(line, "label", wrap: true));
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+        if (s.ManageUrl.Length > 0)
+        {
+            var manage = Ui.Button(s.CanCancel ? "구독 관리 · 해지" : "구독 관리", "ghost");
+            manage.Click += async (_, _) => await Ui.OpenUrl(manage, s.ManageUrl);
+            row.Children.Add(manage);
+        }
+        if (s.HistoryUrl.Length > 0)
+        {
+            var hist = Ui.Button("결제 내역 · 영수증", "ghost");
+            hist.Click += async (_, _) => await Ui.OpenUrl(hist, s.HistoryUrl);
+            row.Children.Add(hist);
+        }
+        _subP.Children.Add(row);
+        _subP.Children.Add(Ui.Text("해지는 구독 관리 페이지에서 언제든 할 수 있고, 이미 결제한 기간이 끝날 때까지 써요. 페이지에 이 PC의 라이선스 키를 붙여 넣어요.", "muted", wrap: true));
     }
     private readonly Button _askAgain = Ui.Button("고객센터 입금 확인 문의 열기", "ghost");
 

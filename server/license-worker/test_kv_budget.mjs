@@ -5,10 +5,12 @@
 // the old KV caps hold.
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
+import { SELLER_SET } from "./fake_seller.mjs";
 import worker from "./src/index.js";
 import { fakeStats } from "./fake_stats.mjs";
 
 const kv = new Map(), md = new Map();
+kv.set("config:support", SELLER_SET);   // without the seller's details nothing is for sale
 let puts = 0;
 const st = fakeStats();
 const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });

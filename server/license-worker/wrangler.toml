@@ -21,17 +21,32 @@ new_sqlite_classes = ["Stats"]
 crons = ["7 * * * *"]
 
 [vars]
+# The public key the game compatibility list is signed with (src/compat.js; base64 SubjectPublicKeyInfo, P-256).
+# Public by design: tools/signing/owner_keys.mjs fills it in. Empty: uploads are refused, /compat/latest stays 404.
+COMPAT_PUBLIC_KEY = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAECLF79KBdAxna3HXkn0gLuscbjslkvblWsNqwY76tybaA/rgzBYv9xD9j8Ubl2RyMqss0J9c6vjKjPh9j2QZ3UQ=="
 # Lemon Squeezy auto-payments only (manual payment links do not use this):
 # off  = closed: no checkout, no keys (default)
 # test = only Lemon Squeezy test-mode orders get keys, valid 24 h
 # live = only real orders get keys
+# The payment layer (src/pay/, routes /pay/*) follows the same mode:
+# off  = nothing sold, webhooks of the payment companies answered 404
+# test = only the mock payment company, and only when PAY_MOCK = "1" is also set (local runs: pay_harness.mjs);
+#        never set PAY_MOCK here: it hands out (24-hour test) keys for clicks
+# live = Toss Payments and/or PortOne, each only once its values below and its secrets are set
 SALES_MODE = "off"
+# Payment companies (all empty = off). Public values here; the secret ones with `wrangler secret put`:
+#   Toss Payments: TOSS_CLIENT_KEY (var) + secrets TOSS_SECRET_KEY, TOSS_WEBHOOK_SECRET
+#   PortOne V2:    PORTONE_STORE_ID, PORTONE_CHANNEL_KEY (vars) + secrets PORTONE_API_SECRET, PORTONE_WEBHOOK_SECRET
+#   PAY_PROVIDER = "toss" | "portone" picks one when both are set up
 PUBLIC_URL = "https://systemboost-license.euning97.workers.dev"
 # Accounts v2 (email accounts, 2-step login, devices, linked keys, consents, the security log, recovery requests,
 # POST /keys/resend) and the privacy policy for them start at this instant (licence agreement Article 8, 30 days' notice).
 # Before it the Worker does for accounts what the server of 2026-11-13 did and /privacy shows the policy of then with the
 # new one as a preview (src/accounts_gate.js). Missing or not a valid instant: not yet.
 ACCOUNTS_V2_FROM = "2027-01-01T00:00:00+09:00"
+# Remote feature switches (src/flags.js): the PUBLIC key that checks uploaded switch files (ECDSA P-256, SPKI base64),
+# the same value as FlagsKey.PublicKeySpki in the app. tools/signing/owner_keys.mjs fills it in. Empty: uploads are refused.
+FLAGS_PUBLIC_KEY = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEITDCFrz4z98PD+ZwEyJ8L7GZ/Qbxd/uIFI4+1/pmQ+YwtSyrlcb/jWQh/ERZ18ap9UOofsN1jRDLevn+b192gw=="
 LS_STORE_ID = "REPLACE"
 LS_VARIANT_MONTHLY = "REPLACE"
 LS_VARIANT_YEARLY = "REPLACE"

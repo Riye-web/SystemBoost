@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Game compatibility (protection mode) without a game, an engine or Windows calls: the files of
+       Services/GameCompat/Pure (list, detection, decision, report) and the shipped Assets/game-compat.json.
+       dotnet run -c Release; exit code 1 when a check fails. No NuGet packages. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <RootNamespace>SystemBoost.GameCompat.Tests</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../SystemBoost.App/Services/GameNotice.cs" Link="App/GameNotice.cs" />
+    <Compile Include="../SystemBoost.App/Services/BoostBackup.cs" Link="App/BoostBackup.cs" />
+    <Compile Include="../SystemBoost.App/Services/RestoreRules.cs" Link="App/RestoreRules.cs" />
+    <Compile Include="../SystemBoost.App/Services/EngineEnd.cs" Link="App/EngineEnd.cs" />
+    <Compile Include="../SystemBoost.App/Services/GameCompat/Pure/**/*.cs" Link="App/GameCompat/%(RecursiveDir)%(Filename)%(Extension)" />
+    <None Include="../SystemBoost.App/Assets/game-compat.json" Link="game-compat.json" CopyToOutputDirectory="PreserveNewest" />
+    <!-- an envelope made by tools/compat/sign_compat.mjs (Node) with a throwaway key: the app verifies what the tool signs -->
+    <None Include="node-signed.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

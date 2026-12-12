@@ -1,0 +1,339 @@
+@echo off
+rem SystemBoost v{{VERSION}} release. Made by build\windows\new_release_cmd.ps1 from templates\release.cmd.template; do not edit by hand.
+rem cmd.exe only starts the PowerShell part below the marker line: it loses its place in lines with Korean text after a
+rem goto or call (chcp 65001), so nothing above that line has any.
+setlocal
+chcp 65001 >nul
+set GITHUB_TOKEN=
+set GH_TOKEN=
+set "SB_CMD=%~f0"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$t = [IO.File]::ReadAllText($env:SB_CMD, [Text.Encoding]::UTF8); & ([scriptblock]::Create($t.Substring($t.IndexOf('#PS' + 'START'))))"
+set SB_EXIT=%errorlevel%
+echo.
+pause
+exit /b %SB_EXIT%
+
+#PSSTART
+# ---------------------------------------------------------------------------------------------------------------
+#   release commit {{OK_COMMIT}} on {{RELEASE_BRANCH}} in {{REPO_DIR}}
+#   site commit    {{OK_SITE_COMMIT}} on {{SITE_BRANCH}} in {{SITE_DIR}}
+#   previous release {{PREV_TAG}}; valid until {{VALID_UNTIL}} (finishing a release already tagged is allowed later)
+# Order: access to GitHub and the server -> prerelease_check.ps1 -> Y/N -> terms stamp (+ site rebuild) -> push main -> CI
+#        -> server tests + wrangler deploy -> tag -> release (a draft, made by CI) -> sign + publish -> gh-pages
+#        -> terms notices -> push main
+# The server goes first: the new app and the price page ask it for things only the new one answers, and the apps already
+# out there work with the new one (test_old_apps.mjs). The agreement is stamped before anything goes up and only once, so
+# the notice date is the day /terms first shows the new text, and the server, the app, the site and the release notes,
+# all made from that one commit, show the same dates, also when a later step waits until the next day.
+# It can be started again after any stop: before each step release_state.ps1 looks at what is really there (GitHub, the
+# site branch, the server's /version, terms.json), and a step that is done is not done again. "Could not tell" stops.
+# No force push, no tag or release is ever deleted. Rehearsed at every stopping point by build\windows\rehearse_release.mjs.
+# ---------------------------------------------------------------------------------------------------------------
+$ErrorActionPreference = "Continue"   # git, gh and node write to stderr; their exit codes decide
+[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
+# values from new_release_cmd.ps1, which lets only plain characters through; in single quotes nothing in them is run
+$VERSION = '{{VERSION}}'; $TAG = "v$VERSION"; $PREV_TAG = '{{PREV_TAG}}'
+$OK_COMMIT = '{{OK_COMMIT}}'; $OK_SITE_COMMIT = '{{OK_SITE_COMMIT}}'
+$REPO_DIR = '{{REPO_DIR}}'; $SITE_DIR = '{{SITE_DIR}}'
+$GH_REPO = 'Riye-web/SystemBoost'; $SERVER_URL = '{{SERVER_URL}}'; $VALID_UNTIL = '{{VALID_UNTIL}}'
+$AGAIN = " 원인을 고친 뒤 이 파일을 다시 더블클릭하면 이어서 해요."
+$SEND = " 이 창을 캡처해서 보내 주세요."
+try { $Host.UI.RawUI.WindowTitle = "SystemBoost $TAG 출시" } catch { }
+
+function Stop-Release([string]$text) { Write-Host ""; Write-Host $text; exit 1 }
+function Stop-Unknown { Stop-Release "어디까지 됐는지 확인하지 못했어요(인터넷, GitHub, 서버 연결). 확인하지 못한 단계는 건드리지 않았어요. 잠시 뒤 다시 더블클릭하세요." }
+function Test-Last { return $LASTEXITCODE -eq 0 }
+# runs a script of the repository, its output on the screen; $LASTEXITCODE is its exit code
+function Invoke-Build([string]$name, [string[]]$a) { & powershell -NoProfile -ExecutionPolicy Bypass -File "$REPO_DIR\build\windows\$name" @a | Out-Host }
+$stateArgs = @("-Version", $VERSION, "-Commit", $OK_COMMIT, "-SiteDir", $SITE_DIR, "-SiteCommit", $OK_SITE_COMMIT, "-Repo", $GH_REPO, "-ServerUrl", $SERVER_URL)
+# "done", "todo", "none" (no such release yet), "refuse" or "unknown"
+function Get-Step([string]$step) {
+  Invoke-Build "release_state.ps1" (@("-Step", $step) + $stateArgs)
+  switch ($LASTEXITCODE) { 0 { return "done" } 10 { return "todo" } 11 { return "none" } 20 { return "refuse" } default { return "unknown" } }
+}
+# RELEASE, STAMPED, NOTICED, SITE_HEAD of what is checked out now
+function Read-Heads {
+  $h = @{}
+  foreach ($l in (& powershell -NoProfile -ExecutionPolicy Bypass -File "$REPO_DIR\build\windows\release_state.ps1" -Step heads @stateArgs)) { if ($l -match '^([A-Z_]+)=(\S+)$') { $h[$Matches[1]] = $Matches[2] } }
+  if ($h.RELEASE -notmatch '^[0-9a-f]{40}$' -or $h.SITE_HEAD -notmatch '^[0-9a-f]{40}$') { Stop-Release "작업 폴더가 이 파일이 시험한 커밋이 아니에요(그 뒤에 바뀌었어요). 아무것도 바꾸지 않았어요. 새로 만든 출시 파일이 필요해요." }
+  return $h
+}
+# The question goes out first, on its own line: what choice itself writes only shows once a key was pressed (its line has no
+# end, and the pipe waits for one).
+function Read-Yes([string]$question) { Write-Host "$question [Y,N]?"; & choice /c YN /n | Out-Host; return $LASTEXITCODE -eq 1 }
+function Find-Run([string]$commit, [string]$branch) {
+  $errors = 0
+  for ($i = 0; $i -lt 40; $i++) {
+    $r = & gh run list --repo $GH_REPO --workflow build.yml --commit $commit --branch $branch --event push --limit 1 --json databaseId --jq ".[0].databaseId // empty"
+    $asked = Test-Last   # an error is not "no run yet"
+    if ($asked -and "$r".Trim() -match '^\d+$') { return "$r".Trim() }
+    $errors = if ($asked) { 0 } else { $errors + 1 }
+    if ($errors -ge 4) { Stop-Release "GitHub에 빌드를 물어보지 못했어요(위 줄: 권한이나 인터넷 연결). 빌드가 없다는 뜻은 아니에요. $branch 은(는) 이미 올라갔을 수 있어요. 연결과 로그인(gh auth status)을 확인한 뒤 이 파일을 다시 더블클릭하면 이어서 해요." }
+    Start-Sleep -Seconds $POLL
+  }
+  Stop-Release "GitHub에서 빌드를 찾지 못했어요. $branch 은(는) 올라갔을 수 있어요. 몇 분 뒤 이 파일을 다시 더블클릭하면 이어서 해요."
+}
+# True when the run passed. One that had failed before (this file was started again) is run again on request.
+function Wait-Run([string]$run) {
+  $c = "$(& gh run view $run --repo $GH_REPO --json conclusion --jq .conclusion)".Trim()
+  if (-not (Test-Last)) { Stop-Unknown }
+  if ($c -eq "success") { return $true }
+  if ($c) {
+    Write-Host "      GitHub의 지난 실행이 실패로 끝나 있어요($c)."
+    if (-not (Read-Yes "      실패한 작업만 GitHub에서 다시 돌릴까요")) { return $false }
+    & gh run rerun $run --repo $GH_REPO --failed | Out-Host
+    if (-not (Test-Last)) { return $false }
+    Start-Sleep -Seconds $POLL
+  }
+  & gh run watch $run --repo $GH_REPO --exit-status --interval 30 | Out-Null
+  return (Test-Last)
+}
+$POLL = if ($env:SB_REHEARSAL -eq "1") { 0 } else { 15 }   # the rehearsal does not wait
+
+Write-Host "SystemBoost $TAG 출시 파일이에요."
+Write-Host "  - 먼저 모든 검사를 돌리고, 하나라도 실패하면 아무것도 올리지 않아요."
+Write-Host "  - 검사가 끝나면 한 번 더 물어봐요. 그 전에는 아무것도 바뀌지 않아요."
+Write-Host "  - 중간에 멈췄으면 이 파일을 다시 더블클릭하세요. 이미 끝난 단계는 확인하고 건너뛰어요."
+Write-Host "  - '출시 전 확인 목록'(RELEASE_CHECKLIST)을 모두 끝낸 뒤에 실행하세요."
+Write-Host ""
+
+# ---------------------------------------------------------------- 1. 도구, 저장소와 커밋, 어디까지 됐는지
+foreach ($t in "git", "gh", "node", "python") { if (-not (Get-Command $t -ErrorAction SilentlyContinue)) { Stop-Release "git, gh, node, python 중 하나가 없어요($t). 아무것도 바꾸지 않았어요." } }
+& gh auth status 2>&1 | Out-Null
+if (-not (Test-Last)) { Stop-Release "GitHub 로그인이 필요해요: 명령 창에서 gh auth login. 아무것도 바꾸지 않았어요." }
+if (-not (Test-Path $REPO_DIR) -or -not (Test-Path $SITE_DIR)) { Stop-Release "작업 폴더가 없어요($REPO_DIR 또는 $SITE_DIR). 아무것도 바꾸지 않았어요." }
+Set-Location $REPO_DIR
+# can this PC really do every step? Asked before anything changes: a login alone does not say so
+$may = "$(& gh api "repos/$GH_REPO" --jq .permissions.push 2>&1)".Trim()
+if (-not (Test-Last)) { Stop-Release "GitHub 저장소($GH_REPO)를 읽지 못했어요: $may`n이 PC의 GitHub 로그인이 이 저장소를 볼 권한이 있는지 확인하세요(명령 창에서 gh auth login으로 다시 로그인). 아무것도 바꾸지 않았어요." }
+if ($may -ne "true") { Stop-Release "지금 GitHub 로그인은 이 저장소($GH_REPO)를 읽기만 할 수 있고 올릴 수는 없어요. 저장소 주인 계정으로 gh auth login을 다시 하세요. 아무것도 바꾸지 않았어요." }
+& gh release view $PREV_TAG --repo $GH_REPO --json tagName 2>&1 | Out-Null
+if (-not (Test-Last)) { Stop-Release "GitHub에서 이전 릴리스($PREV_TAG)를 읽지 못했어요. 로그인 권한이나 인터넷 연결을 확인하세요. 아무것도 바꾸지 않았어요." }
+& git push --dry-run --quiet origin "${OK_COMMIT}:refs/heads/write-check" 2>&1 | Out-Null
+if (-not (Test-Last)) { Stop-Release "이 PC의 git으로는 GitHub에 올릴 수 없어요(로그인이나 권한). 명령 창에서 gh auth setup-git을 한 번 실행하고 다시 더블클릭하세요. 아무것도 바꾸지 않았어요." }
+$WORKER_DIR = "$REPO_DIR\server\license-worker"
+$wrangler = Join-Path $env:APPDATA "npm\wrangler.cmd"
+if (-not (Test-Path $wrangler)) {   # none installed on this PC: the version and hashes of build\windows\wrangler\package-lock.json
+  Invoke-Build "install_pinned.ps1" @("-What", "wrangler")
+  if (-not (Test-Last)) { Stop-Release "서버를 올리는 도구(wrangler)를 받지 못했어요(인터넷 연결). 아무것도 바꾸지 않았어요." }
+}
+function Invoke-Wrangler([string[]]$a) { if (Test-Path $wrangler) { & $wrangler @a } else { & node "$REPO_DIR\build\windows\wrangler\node_modules\wrangler\bin\wrangler.js" @a } }
+Set-Location $WORKER_DIR
+$who = (Invoke-Wrangler @("whoami") 2>&1 | Out-String)
+if (-not (Test-Last) -or $who -match 'not authenticated|not logged in') { Stop-Release "서버(Cloudflare) 로그인이 필요해요: 명령 창에서 wrangler login. 아무것도 바꾸지 않았어요." }
+Invoke-Wrangler @("deployments", "list") 2>&1 | Out-Null   # only the account this Worker is in can list its deployments
+if (-not (Test-Last)) { Stop-Release "지금 로그인한 Cloudflare 계정에서 판매자 서버를 찾지 못했어요. 다른 계정으로 로그인되어 있을 수 있어요(명령 창에서 wrangler whoami로 확인, wrangler login으로 다시 로그인). 아무것도 바꾸지 않았어요." }
+Set-Location $REPO_DIR
+& git cat-file -e "$OK_COMMIT^{commit}"; $a = Test-Last
+& git -C $SITE_DIR cat-file -e "$OK_SITE_COMMIT^{commit}"; $b = Test-Last
+if (-not ($a -and $b)) { Stop-Release "이 파일이 가리키는 커밋이 이 PC에 없어요. 아무것도 바꾸지 않았어요." }
+# the scripts used here come from this folder: they must be the tested ones
+& git diff --quiet $OK_COMMIT -- build/windows
+if (-not (Test-Last)) { Stop-Release "작업 폴더의 출시 도구(build\windows)가 이 파일이 시험한 커밋이 아니에요. 아무것도 바꾸지 않았어요. 새로 만든 출시 파일이 필요해요." }
+& git rev-parse --verify --quiet "$PREV_TAG^{commit}" | Out-Null
+if (-not (Test-Last)) { Stop-Release "이전 출시 태그 $PREV_TAG 를 찾지 못했어요. 아무것도 바꾸지 않았어요." }
+# the commits made here carry the name and address of the commit being released, not whatever this PC's git is set to
+$as = @("-c", "user.name=$(& git log -1 --format=%an $OK_COMMIT)", "-c", "user.email=$(& git log -1 --format=%ae $OK_COMMIT)")
+# >>> update signing: the keys on this PC are the ones built into this release (tools\signing)
+& git diff --quiet $OK_COMMIT -- tools/signing
+if (-not (Test-Last)) { Stop-Release "작업 폴더의 서명 도구(tools\signing)가 이 파일이 시험한 커밋이 아니에요. 아무것도 바꾸지 않았어요. 새로 만든 출시 파일이 필요해요." }
+& node "$REPO_DIR\tools\signing\sign_release.mjs" --ready | Out-Host
+if (-not (Test-Last)) { Stop-Release "이 출시에 서명할 수 없어요(위 줄). 서명이 없는 새 버전은 앱이 받지 않아요. 아무것도 바꾸지 않았어요." }
+# <<< update signing
+$h = Read-Heads
+switch (Get-Step "clean") { "done" { } "refuse" { Stop-Release "작업 폴더에 커밋하지 않은 변경이 있어요(위 목록). 아무것도 바꾸지 않았어요." } default { Stop-Unknown } }
+& git fetch origin --tags --quiet
+if (-not (Test-Last)) { Stop-Release "GitHub에 연결하지 못했어요. 아무것도 바꾸지 않았어요." }
+$tagged = $false
+switch (Get-Step "tag") { "done" { $tagged = $true } "todo" { } "refuse" { Stop-Release "$TAG 태그가 이미 GitHub에 있는데 이 파일의 커밋이 아니에요. 같은 번호로는 다시 출시하지 않아요." } default { Stop-Unknown } }
+$today = Get-Date -Format yyyyMMdd
+if (-not $tagged -and $today -gt $VALID_UNTIL) { Stop-Release "이 파일은 ${VALID_UNTIL}까지만 써요. 오늘은 ${today}이에요. 새로 만든 출시 파일이 필요해요." }
+$notff = "GitHub의 main(또는 gh-pages)에 이 커밋에 없는 변경이 있어요. 덮어쓰지 않고 멈췄어요."
+$m = Get-Step "main"
+if ($m -eq "refuse") { Stop-Release $notff } elseif ($m -notin "done", "todo") { Stop-Unknown }
+if ($tagged -and $m -ne "done") { Stop-Release ("$TAG 태그는 있는데 GitHub의 main에 그 커밋이 없어요. 멈췄어요." + $SEND) }
+switch (Get-Step "site") { "done" { } "todo" { } "refuse" { Stop-Release $notff } default { Stop-Unknown } }
+
+if (-not $tagged) {
+  # ---------------------------------------------------------------- 2. 출시 전 자동 검사
+  if ($h.STAMPED -eq "1") { Write-Host "지난번 실행에서 계약 날짜를 이미 찍었어요(커밋 $($h.RELEASE.Substring(0, 9))). 그 다음부터 이어서 해요." }
+  Write-Host "[1/9] 출시 전 자동 검사(앱 테스트, 빌드, 서버 테스트, SBOM, 계약 게이트, 네이티브, 사이트, 비밀값, 비공개 작업)..."
+  Write-Host "      10분쯤 걸려요."
+  $pre = @("-Version", $VERSION, "-Base", $PREV_TAG)
+  # stamped, but stopped before the site was rebuilt: the site is checked after the rebuild below
+  if (-not ($h.STAMPED -eq "1" -and $h.SITE_HEAD -eq $OK_SITE_COMMIT)) { $pre += @("-SiteRef", $h.SITE_HEAD) }
+  Invoke-Build "prerelease_check.ps1" $pre
+  $checkfail = "출시 전 검사에서 실패한 항목이 있어요(위의 빨간 줄). 이번 실행에서는 아무것도 올리지 않았어요."
+  if (-not (Test-Last)) { Stop-Release $checkfail }
+  Write-Host ""
+  Write-Host "검사를 모두 통과했어요."
+  Write-Host "  main에 올릴 커밋: $($h.RELEASE)"
+  Write-Host "  태그: $TAG   (이전 출시 $PREV_TAG)"
+  Write-Host "  사이트(gh-pages): $($h.SITE_HEAD)"
+  Write-Host ""
+  Write-Host "'Y'를 누르면 계약 날짜를 오늘로 찍고(바뀐 계약이 있을 때만) main에 올리고, CI가 통과하면 서버를 먼저 올린 다음 태그를 올려 출시해요."
+  Write-Host "출시가 끝나면 사이트를 올리고, 계약을 알린 기록을 남겨요."
+  if (-not (Read-Yes "지금 출시할까요")) { Stop-Release "출시하지 않았어요. 아무것도 바뀌지 않았어요." }
+
+  # ---------------------------------------------------------------- 3. 계약 날짜 찍기 (출시하는 날)
+  $termsfail = "계약 날짜를 찍지 못했어요. 아직 아무것도 올리지 않았어요." + $SEND
+  if ($h.STAMPED -ne "1") {
+    Write-Host "[2/9] 계약 날짜 찍기(check_terms_gate.ps1 -Stamp)..."
+    Invoke-Build "check_terms_gate.ps1" @("-Stamp")
+    if (-not (Test-Last)) { Stop-Release $termsfail }
+    & git diff --quiet HEAD --
+    if (Test-Last) { Write-Host "      바뀐 계약이 없어서 찍을 것이 없어요." }
+    else {
+      & git add app/SystemBoost.App/Assets/terms.json app/SystemBoost.App/Assets/eula.txt app/SystemBoost.App/Services/Eula.cs server/license-worker/src/purchase_note.js server/license-worker/src/terms_page.js server/license-worker/src/terms_admin.js server/license-worker/src/admin_page.js
+      if (-not (Test-Last)) { Stop-Release $termsfail }
+      & git diff --quiet
+      if (-not (Test-Last)) { Stop-Release ("계약 날짜를 찍으면서 예상하지 않은 파일이 바뀌었어요. 올리지 않고 멈췄어요." + $SEND) }
+      & git @as commit -q -m "Terms: stamp the agreement on release day"
+      if (-not (Test-Last)) { Stop-Release $termsfail }
+      $h = Read-Heads
+    }
+  }
+  if ($h.STAMPED -eq "1") {
+    Write-Host "      계약 날짜를 찍었어요. 사이트를 새 계약 문서로 다시 만들어요."
+    $sitefail = "사이트를 다시 만들지 못했어요. 아직 아무것도 올리지 않았어요(계약 날짜 커밋은 이 PC에만 있어요)." + $AGAIN
+    Set-Location $SITE_DIR
+    & python -X utf8 -I src/build.py "$REPO_DIR\app\SystemBoost.App\Assets\eula.txt" | Out-Host
+    if (-not (Test-Last)) { Stop-Release $sitefail }
+    & git add -u   # every page the build writes; the folder was clean before
+    if (-not (Test-Last)) { Stop-Release $sitefail }
+    & git diff --cached --quiet
+    if (-not (Test-Last)) { & git @as commit -q -m "Site: rebuilt from the agreement stamped on release day"; if (-not (Test-Last)) { Stop-Release $sitefail } }
+    Set-Location $REPO_DIR
+    $h = Read-Heads
+    Invoke-Build "prerelease_check.ps1" @("-Only", "terms,site,version", "-Terms", "strict", "-Version", $VERSION, "-SiteRef", $h.SITE_HEAD)
+    if (-not (Test-Last)) { Stop-Release $checkfail }
+  }
+
+  # ---------------------------------------------------------------- 4. main 올리기, CI 기다리기
+  switch (Get-Step "main") {
+    "done" { Write-Host "[3/9] main에는 이미 올라가 있어요." }
+    "todo" {
+      Write-Host "[3/9] main에 올려요($($h.RELEASE.Substring(0, 9)))..."
+      & git push origin "$($h.RELEASE):refs/heads/main"
+      if (-not (Test-Last)) { Stop-Release ("main에 올리지 못했어요. 출시되지 않았어요." + $AGAIN) }
+    }
+    "refuse" { Stop-Release $notff }
+    default { Stop-Unknown }
+  }
+  Write-Host "[4/9] GitHub 빌드와 테스트를 기다려요(20분쯤)..."
+  if (-not (Wait-Run (Find-Run $h.RELEASE "main"))) { Stop-Release "GitHub 빌드나 테스트가 실패했어요. main에는 올라갔지만 태그는 올리지 않아서 출시되지 않았어요. 잠깐의 문제였다면 이 파일을 다시 더블클릭해서 다시 돌릴 수 있어요." }
+  Write-Host "      통과했어요."
+} else {
+  Write-Host "$TAG 태그가 이미 GitHub에 올라가 있어요($($h.RELEASE.Substring(0, 9))). 남은 단계만 이어서 해요. 이미 끝난 단계는 다시 하지 않아요."
+  if (-not (Read-Yes "이어서 할까요")) { Stop-Release "이어서 하지 않았어요. 태그는 이미 올라갔고 남은 단계가 있을 수 있어요. 이 파일을 다시 더블클릭하면 이어서 해요." }
+}
+
+# ---------------------------------------------------------------- 5. 서버 (새 앱과 사이트보다 먼저)
+$before = if ($tagged) { "앱은 이미 출시됐고, 서버는 예전 것이 그대로 돌고 있어요." } else { "앱과 사이트는 아직 출시되지 않았어요. 예전 서버가 그대로 돌고 있어요." }
+switch (Get-Step "server") {
+  "done" { Write-Host "[5/9] 서버는 이미 이 버전(또는 더 새 버전)이에요." }
+  "todo" {
+    Write-Host "[5/9] 서버 테스트 뒤 서버를 올려요..."
+    Set-Location $WORKER_DIR
+    Invoke-Build "install_pinned.ps1" @("-What", "tests")
+    if (-not (Test-Last)) { Stop-Release ("서버 테스트에 쓰는 부품을 정해 둔 버전으로 받지 못했어요. $before" + $AGAIN) }
+    foreach ($t in (Get-ChildItem -Filter "test_*.mjs" | Sort-Object Name)) {
+      & node $t.Name 2>&1 | Out-Null
+      if (-not (Test-Last)) { Stop-Release "서버 테스트가 실패해서($($t.Name)) 서버를 올리지 않았어요. $before PC가 바쁠 때는 시간을 재는 검사가 실패할 수 있어요. 다시 더블클릭하면 여기부터 이어서 해요." }
+    }
+    # the Worker tells its release at /version, so the next run knows it is there
+    Invoke-Wrangler @("deploy", "--var", "RELEASE:$($h.RELEASE)") | Out-Host
+    if (-not (Test-Last)) { Stop-Release ("서버를 올리지 못했어요. $before" + $AGAIN) }
+    Set-Location $REPO_DIR
+    $seen = $false
+    for ($i = 0; $i -lt 12 -and -not $seen; $i++) { if ($i) { Start-Sleep -Seconds ([Math]::Min(5, $POLL)) }; $seen = (Get-Step "server") -eq "done" }
+    if (-not $seen) { Stop-Release "서버를 올렸는데 새 버전이 아직 보이지 않아요. 몇 분 뒤 다시 더블클릭하면 확인하고 이어서 해요. 예전 앱은 새 서버에서도 그대로 돼요." }
+  }
+  "refuse" { Stop-Release ("서버에 이 PC가 모르는 버전이 올라가 있어요. 덮어쓰지 않고 멈췄어요." + $SEND) }
+  default { Stop-Unknown }
+}
+
+if (-not $tagged) {
+  # ---------------------------------------------------------------- 6. 태그
+  switch (Get-Step "tag") {
+    "done" { }
+    "todo" {
+      Write-Host "[6/9] 태그 $TAG 를 올려요..."
+      $tagfail = "태그를 올리지 못했어요. main과 서버에는 올라갔고 앱은 출시되지 않았어요(예전 앱은 새 서버에서도 돼요)." + $AGAIN
+      # a tag made by a run whose push failed is only on this PC
+      $local = "$(& git rev-parse --verify --quiet "refs/tags/$TAG^{commit}")".Trim()
+      if ($local -and $local -ne $h.RELEASE) { Stop-Release ("이 PC에 다른 커밋을 가리키는 $TAG 태그가 있어요. 올리지 않고 멈췄어요." + $SEND) }
+      if (-not $local) { & git tag $TAG $h.RELEASE; if (-not (Test-Last)) { Stop-Release $tagfail } }
+      & git push origin "refs/tags/$TAG"
+      if (-not (Test-Last)) { Stop-Release $tagfail }
+    }
+    "refuse" { Stop-Release "$TAG 태그가 이미 GitHub에 있는데 이 파일의 커밋이 아니에요. 같은 번호로는 다시 출시하지 않아요." }
+    default { Stop-Unknown }
+  }
+}
+
+# ---------------------------------------------------------------- 7. 릴리스
+$r = Get-Step "release"
+if ($r -notin "done", "todo", "none") { Stop-Unknown }
+if ($r -ne "done") {
+  $run = Find-Run $h.RELEASE $TAG
+  Write-Host "[7/9] 출시 빌드를 기다려요(30분쯤)..."
+  if (-not (Wait-Run $run)) { Stop-Release ("출시 빌드가 실패했어요. 태그는 올라갔지만 릴리스가 없거나 덜 만들어졌을 수 있어요. 태그와 릴리스를 지우지 마세요. 잠깐의 문제였다면 이 파일을 다시 더블클릭해서 실패한 작업만 다시 돌리고, 또 실패하면" + $SEND) }
+  # >>> update signing: CI leaves the release as a draft, which apps and visitors do not see. This checks its files, adds the
+  # signed list with the key on this PC, and only then publishes it. 12: signed already but hidden, which a person decides.
+  Write-Host "      업데이트 파일을 확인하고 서명해요(파일을 받느라 몇 분 걸려요)..."
+  $sign = @("$REPO_DIR\tools\signing\sign_release.mjs", "--version", $VERSION, "--repo", $GH_REPO, "--mirror", "$GH_REPO-releases")
+  & node @sign | Out-Host
+  if ($LASTEXITCODE -eq 12) {
+    Write-Host "      지난번에 공개하기 직전에 멈췄거나, '배포 멈추기'로 숨긴 릴리스예요. 일부러 숨겼다면 N을 누르세요."
+    if (-not (Read-Yes "      $TAG 릴리스를 공개할까요")) { Stop-Release "공개하지 않았어요. 앱은 $TAG 을(를) 받지 않아요. 사이트는 올리지 않았어요(서버는 이미 새 버전이고, 예전 앱은 새 서버에서도 돼요)." }
+    & node @sign --publish-signed | Out-Host
+  }
+  if (-not (Test-Last)) { Stop-Release ("업데이트에 서명하지 못했거나 공개하지 못했어요(위 줄). 사이트는 올리지 않았어요(서버는 이미 새 버전이고, 예전 앱은 새 서버에서도 돼요)." + $AGAIN + " 또 실패하면" + $SEND) }
+  # <<< update signing
+  $r = Get-Step "release"
+  if ($r -in "todo", "none") { Stop-Release ("릴리스가 없거나 필요한 파일이 빠졌거나 초안/시험판이에요(위 줄). 사이트는 올리지 않았어요. 고친 뒤 다시 더블클릭하면 이어서 해요." + $SEND) }
+  if ($r -ne "done") { Stop-Unknown }
+}
+Write-Host "      $TAG 릴리스가 올라와 있어요(업데이트 파일, 설치 파일, SHA256SUMS.txt, 판매자 서명 확인)."
+
+# ---------------------------------------------------------------- 8. 사이트
+switch (Get-Step "site") {
+  "done" { Write-Host "[8/9] 다운로드 사이트는 이미 올라가 있어요." }
+  "todo" {
+    Invoke-Build "prerelease_check.ps1" @("-Only", "site", "-SiteRef", $h.SITE_HEAD)
+    if (-not (Test-Last)) { Stop-Release ("사이트가 이 출시의 파일로 만든 것과 달라요(앱은 출시됐어요). 올리지 않았어요." + $SEND) }
+    Write-Host "[8/9] 다운로드 사이트(gh-pages)를 올려요..."
+    & git -C $SITE_DIR push origin "$($h.SITE_HEAD):refs/heads/gh-pages"
+    if (-not (Test-Last)) { Stop-Release ("사이트를 올리지 못했어요(앱은 출시됐어요)." + $AGAIN) }
+  }
+  "refuse" { Stop-Release "GitHub의 gh-pages가 이 PC의 사이트와 갈라졌어요. 사이트를 올리지 않았어요(앱은 출시됐어요)." }
+  default { Stop-Unknown }
+}
+
+# ---------------------------------------------------------------- 9. 계약을 알린 기록
+if ($h.STAMPED -eq "1") {
+  $noticefail = "출시는 끝났지만 계약을 알린 기록을 남기지 못했어요. 다시 더블클릭하면 이 단계만 해요. 또 실패하면" + $SEND
+  switch (Get-Step "notice") {
+    "done" { Write-Host "[9/9] 계약을 알린 기록도 이미 남아 있어요." }
+    "todo" {
+      Write-Host "[9/9] 계약을 알린 경로를 기록해요(앱, 서버 /terms, 사이트, 릴리스 노트)..."
+      Invoke-Build "check_terms_gate.ps1" @("-Notice", "app,server-terms,site,release-notes")
+      if (-not (Test-Last)) { Stop-Release $noticefail }
+      & git add app/SystemBoost.App/Assets/terms.json server/license-worker/src/terms_admin.js server/license-worker/src/admin_page.js
+      & git diff --cached --quiet
+      if (-not (Test-Last)) { & git @as commit -q -m "Terms: log the notices of $VERSION"; if (-not (Test-Last)) { Stop-Release $noticefail } }
+      & git fetch origin --quiet
+      & git merge-base --is-ancestor origin/main HEAD
+      if (-not (Test-Last)) { Stop-Release $noticefail }
+      & git push origin HEAD:refs/heads/main
+      if (-not (Test-Last)) { Stop-Release $noticefail }
+    }
+    default { Stop-Unknown }
+  }
+}
+Write-Host ""
+Write-Host "SystemBoost $TAG 출시가 끝났어요."
+Write-Host "  - 설치된 앱은 6시간 안에(앱을 켜면 15초 뒤) 새 버전을 받아요."
+Write-Host "  - 문제가 생기면 '배포 멈추기' 파일과 문서의 '되돌리기' 절차를 보세요. 릴리스와 태그는 지우지 마세요."
+exit 0

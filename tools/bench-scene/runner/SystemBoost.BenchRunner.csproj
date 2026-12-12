@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The measurement matrix without the app: tools/bench-scene/run_matrix.ps1 builds and starts this.
+       It runs the test scene and sb_framegen (baseline and frame generation) and writes JSON / CSV / HTML.
+       Links the app's measurement code (Services/Measure/Pure and Win) so both compute the same numbers.
+       No NuGet packages: builds offline. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <RootNamespace>SystemBoost.BenchRunner</RootNamespace>
+    <AssemblyName>sb_bench_runner</AssemblyName>
+    <IsPackable>false</IsPackable>
+    <Version>0.9.0</Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../app/SystemBoost.App/Services/Measure/Pure/**/*.cs" Link="App/Measure/%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="../../../app/SystemBoost.App/Services/Measure/Win/**/*.cs" Link="App/Measure/Win/%(RecursiveDir)%(Filename)%(Extension)" />
+    <!-- protection mode before every engine start, with the app's decision code and the list the app ships -->
+    <Compile Include="../../../app/SystemBoost.App/Services/GameCompat/Pure/**/*.cs" Link="App/GameCompat/%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../../app/SystemBoost.App/Assets/game-compat.json" LogicalName="game-compat.json" />
+  </ItemGroup>
+</Project>

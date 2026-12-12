@@ -52,6 +52,31 @@ for (const [path, file, lang, art13] of [["/terms", "eula.txt", "ko", "제13조 
 }
 assert.ok((await (await get("/terms")).text()).includes("2027년 1월 1일"), "the date of the coming change is on the page");
 
+// 2b. the revision box (terms.json summaries) and the earlier version still binding until the new one is in force
+{
+  const meta = JSON.parse(eula("terms.json"));
+  const html = await (await get("/terms")).text();
+  for (const v of meta.versions.filter(v => v.summary))
+    for (const s of v.summary) assert.ok(html.includes(s.replace(/&/g, "&amp;").replace(/'/g, "&#39;")), "summary on /terms: " + s.slice(0, 30));
+  const old = meta.versions.filter(v => v.file && v.file !== "eula.txt");
+  assert.ok(old.length >= 1, "an earlier text is kept");
+  for (const v of old) {
+    const r = await get("/terms?v=" + v.version), page = await r.text();
+    const csp = r.headers.get("content-security-policy"), nonce = /style-src 'nonce-([^']+)'/.exec(csp)?.[1];
+    assert.equal(r.status, 200);
+    assert.ok(page.includes("이전 판 " + v.version) && page.includes('<a href="/terms">지금 판 보기</a>'), "/terms?v=" + v.version);
+    assert.ok(nonce && page.includes('<style nonce="' + nonce + '">') && !/<script/i.test(page), "the same headers and no script");
+    for (const line of eula(v.file).replace(/\r\n?/g, "\n").split("\n").filter(Boolean)) {
+      const t = line.startsWith("## ") ? line.slice(3) : line.startsWith("! ") ? line.slice(2) : line;
+      assert.ok(page.includes(t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;")), v.file + ": " + t.slice(0, 30));
+    }
+  }
+  for (const q of ["?v=", "?v=2099-01-01", "?v=__proto__", "?v=constructor"]) {
+    const page = await (await get("/terms" + q)).text();
+    assert.ok(!page.includes("이전 판 ") && page.includes("사용권 계약 개정 안내"), "/terms" + q + " is the current page");
+  }
+}
+
 // 3. the builder escapes and stops on what it does not know
 const doc = textToHtml("시행일: <b>\n" + Array.from({ length: 10 }, (_, i) => "## 제" + (i + 1) + "조 (x)\n! 1. \"강조\" & <i>\n2. 보통").join("\n"));
 assert.ok(doc.head.includes("&lt;b&gt;") && doc.body.includes('<p class="em">1. &quot;강조&quot; &amp; &lt;i&gt;</p>') && !doc.body.includes("<i>"));
@@ -78,6 +103,25 @@ for (const art of ["제1조", "제3조 제2항", "제3조 제3항", "제3조 제
 for (const [a, ps] of [["제1조", []], ["제3조", ["제2항", "제3항", "제10항", "제11항"]], ["제6조의2", []], ["제8조", []], ["제9조", ["제2항", "제5항"]], ["제10조", ["제3항"]], ["제12조의2", []]]) {
   assert.ok(line2027.includes(a), "the agreement's 2027-01-01 line names " + a);
   for (const p of ps) assert.ok(line2027.includes(p.replace("제", "")) || line2027.includes(p), a + " " + p);
+}
+
+// 5. /help carries the current revision too (terms.json summary, computed dates), above the older box, until
+// 30 days after it is in force
+{
+  const meta = JSON.parse(eula("terms.json")), cur = meta.versions.find(v => v.version === meta.current);
+  const { TERMS_HELP_NOTICE } = await import("./src/terms_page.js");
+  const html = await (await get("/help")).text();
+  const ko = d => { const [y, m, dd] = d.split("-").map(Number); return `${y}년 ${m}월 ${dd}일`; };
+  assert.ok(html.includes('<div id="termsNext" class="box terms"><b>사용권 계약 개정 안내 · ' + ko(cur.effectiveDate) + " 시행</b>"), "/help names the effective date");
+  assert.ok(html.indexOf('id="termsNext"') < html.indexOf('<div id="terms" class="box terms" hidden>'), "above the older box");
+  for (const s of cur.summary) assert.ok(html.includes(s.replace(/&/g, "&amp;").replace(/'/g, "&#39;")), "/help summary: " + s.slice(0, 30));
+  const [y, m, d] = cur.effectiveDate.split("-").map(Number);
+  assert.equal(TERMS_HELP_NOTICE.until, Date.UTC(y, m - 1, d + 30) - 9 * 3600 * 1000, "shown until 30 days after the effective date (KST)");
+  const realNow = Date.now;
+  try {
+    Date.now = () => TERMS_HELP_NOTICE.until;
+    assert.ok(!(await (await get("/help")).text()).includes('id="termsNext"'), "then gone");
+  } finally { Date.now = realNow; }
 }
 
 console.log("terms tests passed");

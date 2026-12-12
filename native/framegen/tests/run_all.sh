@@ -22,12 +22,18 @@ g++ -std=c++20 -O2 -Wall -Wextra -I"$FG/src" "$FG/tests/pacer_sim.cpp" -o "$WORK
 "$WORK/pacer_sim" | tee "$OUT/pacing.txt"
 g++ -std=c++20 -O2 -Wall -Wextra -I"$FG/src" "$FG/tests/fit_test.cpp" -o "$WORK/fit_test"
 "$WORK/fit_test"
+g++ -std=c++20 -O2 -Wall -Wextra -I"$FG/src" "$FG/tests/capture_watch_test.cpp" -o "$WORK/capture_watch_test"
+"$WORK/capture_watch_test"
 
 echo "== 2b. frame meter"
 g++ -std=c++20 -O2 -Wall -Wextra -I"$FG/src" "$FG/tests/meter_test.cpp" -o "$WORK/meter_test"
 "$WORK/meter_test" | tee "$OUT/meter.txt"
 g++ -std=c++20 -O2 -Wall -Wextra -I"$FG/src" "$FG/tests/bench_test.cpp" -o "$WORK/bench_test"
+g++ -std=c++20 -O2 -Wall -Wextra -I"$FG/src" "$FG/tests/frametimes_test.cpp" -o "$WORK/frametimes_test"
+"$WORK/frametimes_test"
 "$WORK/bench_test"
+g++ -std=c++20 -O2 -Wall -Wextra -I"$FG/../../tools/bench-scene/src" "$FG/../../tools/bench-scene/tests/bench_scene_test.cpp" -o "$WORK/bench_scene_test"
+"$WORK/bench_scene_test"
 
 echo "== 2c. admin helper rules"
 g++ -std=c++17 -O2 -Wall -Wextra "$FG/../helper/tests/validate_test.cpp" -o "$WORK/validate_test"

@@ -16,7 +16,7 @@ public sealed class PlanDialog : Window
 {
     private static readonly IBrush Orange = new SolidColorBrush(Color.Parse("#FF7A1A"));
 
-    private readonly PremiumPage.PlanRow[] _rows;
+    private readonly PlanRow[] _rows;
     private readonly Grid _cards = new() { ColumnDefinitions = new ColumnDefinitions(PremiumPage.SellsBiz ? "*,12,*,12,*,12,*" : "*,12,*,12,*") };
     private string _period = "yearly";
     private static readonly string[] Tiers = { "free", "premium", "ultra", "biz" };   // by rank
@@ -54,7 +54,19 @@ public sealed class PlanDialog : Window
             };
             periods.Children.Add(t);
         }
+        p.Children.Add(PurchaseInfo.BlockedGames());   // above the prices: where the paid features do not work
         p.Children.Add(periodBox);
+        // the prices ship with the app; whether anything is sold now is the server's answer
+        var sale = Ui.Text("판매 상태를 확인하는 중이에요…", "label", wrap: true);
+        sale.Foreground = Orange;
+        p.Children.Add(sale);
+        Opened += async (_, _) =>
+        {
+            var info = Support.InfoAsync();
+            var s = await License.GetSalesStateAsync();
+            bool open = s.AnyOpen && (await info) is { Reachable: true } i && i.Seller.EnoughToSell;
+            sale.Text = open ? "판매 상태: " + s.Label : "지금은 팔지 않아요. 아래는 앱에 들어 있는 가격이고, 판매를 시작할 때 바뀔 수 있어요.";
+        };
         p.Children.Add(_cards);
         ShowCards();
 
@@ -68,7 +80,9 @@ public sealed class PlanDialog : Window
         close.HorizontalAlignment = HorizontalAlignment.Right;
         close.Click += (_, _) => Close();
         p.Children.Add(close);
-        Content = new ScrollViewer { Content = p, MaxHeight = 860 };
+        MaxHeight = 900;
+        Content = new ScrollViewer { Content = p };
+        Ui.FitScreen(this);
     }
 
     private void ShowCards()
@@ -91,7 +105,7 @@ public sealed class PlanDialog : Window
         _cards.Children.Add(card);
     }
 
-    private List<Control> Lines(string? first, Func<PremiumPage.PlanRow, string> cell, Func<PremiumPage.PlanRow, string> below)
+    private List<Control> Lines(string? first, Func<PlanRow, string> cell, Func<PlanRow, string> below)
     {
         var lines = new List<Control>();
         if (first != null) lines.Add(Ui.Text(first, "label", wrap: true));

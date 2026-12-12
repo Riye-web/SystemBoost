@@ -1,0 +1,9 @@
+{
+  "name": "systemboost-license-worker-tests",
+  "description": "What the server tests need (PGlite, an in-memory Postgres). Nothing here is part of the Worker. Install: npm ci --ignore-scripts",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.3"
+  }
+}

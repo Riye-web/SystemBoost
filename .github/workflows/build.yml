@@ -2,8 +2,10 @@
 # the macOS job runs only when started by hand (Actions -> build -> Run workflow) and never feeds a release.
 # The Mac code stays in the repository.
 # Releasing: write RELEASE_NOTES.md, then push a tag (git tag v0.7.0 && git push origin v0.7.0).
-# The tag build packs with Velopack (installer, portable, update packages + deltas) and publishes a
-# GitHub Release; installed and portable apps pick it up by themselves (Services/Updater.cs), and the
+# The tag build packs with Velopack (installer, portable, update packages + deltas) and leaves a DRAFT
+# GitHub Release, which nobody but the owner sees. The owner's PC checks the files, adds the signed list the apps
+# ask for (tools/signing/sign_release.mjs, run by the release .cmd) and publishes it. No signing key is ever here.
+# Then installed and portable apps pick it up by themselves (Services/Updater.cs), and the
 # download page always points at the newest release (releases/latest/download/...).
 # The release holds the two downloads (SystemBoost-Windows-Setup.exe, SystemBoost-Windows-Portable.zip) plus the
 # Velopack update files the apps read (releases.win.json, *.nupkg, SystemBoost-win-*); without those, installed
@@ -36,27 +38,86 @@ on:
     branches: [main]
     tags: ['v*']
   pull_request:
+  # By hand (Actions -> build -> Run workflow): the macOS build, or with dev_base set a dev-channel release.
   workflow_dispatch:
+    inputs:
+      dev_base:
+        description: 'Dev release: the next version, e.g. 0.9.1 (publishes 0.9.1-dev.<run number> to the dev channel). Empty: no release.'
+        required: false
+        default: ''
+
+# Update channels (app Services/Update/Pure/UpdateChannels.cs). The tag decides; nothing changes for stable tags:
+#   v0.9.0           stable  Velopack channel win       normal release (what every installed 0.8.x app reads)
+#   v0.9.1-beta.1    beta    Velopack channel win-beta  GitHub prerelease (also -rc.N)
+#   Run workflow     dev     Velopack channel win-dev   GitHub prerelease v<dev_base>-dev.<run>; older dev releases
+#                                                       become drafts (kept, never deleted)
+# Every one of them starts as a draft and is published by sign_release.mjs --version <version>.
+# Velopack's GitHub source reads only the newest 10 releases. A beta or dev release that would push the newest stable
+# release out of those 10 is refused (stable apps would stop seeing it).
+
+# The .NET SDK comes from global.json (one exact version, used here and on every PC). --allow-roll-forward: vpk is built for
+# .NET 9 and older, which are out of support; it runs on the newest runtime there is when those are not installed.
+
+# The token every job gets reads the code only; the release job asks for write itself.
+permissions:
+  contents: read
 
 jobs:
   tests:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with: { dotnet-version: '8.0.x' }
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with: { global-json-file: global.json }
       # The app's account logic (accounts v2): input rules, recovery codes, reply parsing, the QR encoder.
       # No NuGet and no network; prints "N passed, M failed" and fails the job on a failure.
       - run: dotnet run --project app/SystemBoost.Account.Tests -c Release
+      # 실제 게임 측정: statistics, the session files and the result card's words. No NuGet, no engine, no game.
+      - run: dotnet run --project app/SystemBoost.Measure.Tests -c Release
+      # The licence agreement: versions, KST dates, consent record (Services/TermsRules.cs) and terms.json against eula.txt.
+      - run: dotnet run --project app/SystemBoost.Terms.Tests -c Release
+      # Game compatibility protection mode: the list (Assets/game-compat.json), detection and decisions, and the one
+      # anti-cheat name list the boost also uses. No Windows calls.
+      - run: dotnet run --project app/SystemBoost.GameCompat.Tests -c Release
+      # PC 맞춤 추천: the rules and texts over pretend hardware readings. No GPU, no admin rights.
+      - run: dotnet run --project app/SystemBoost.PcCheck.Tests -c Release
+      # Updates: channels, SHA256SUMS.txt, the integrity verdict, the start guard (rollback), remote feature switches.
+      # Authenticode over real files runs on Windows only (prerelease_check.ps1).
+      - run: dotnet run --project app/SystemBoost.Update.Tests -c Release
+      # Plans and status: which plan opens what (one table, the plan comparison checked against it), what 호환성 검사
+      # says this PC can use, and the boost helper's connection states over a faked sb_helper.
+      - run: dotnet run --project app/SystemBoost.Plans.Tests -c Release
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: '22' }
+      # The licence server: every test_*.mjs (fake KV, made-up keys, no network; the migration tests run the SQL on
+      # PGlite, an in-memory Postgres: the version and hash of package-lock.json, no install scripts). Includes test_terms_meta.mjs and
+      # test_old_apps.mjs (what 0.8.x apps ask for still answers the same way).
+      - name: License server tests
+        working-directory: server/license-worker
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          fail=0
+          for t in test_*.mjs; do echo "== $t"; node "$t" || { echo "::error::$t failed"; fail=1; }; done
+          exit $fail
+      # Putting a release on GitHub, also when an earlier try stopped half way (stand-ins for vpk and gh)
+      - run: node build/ci/test_upload_release.mjs
+      # SBOM.json against the project files and THIRD_PARTY_NOTICES.txt
+      - run: node tools/sbom/test_sbom.mjs
+      # The release gate: a tag whose agreement text, versions or dates disagree (or was not stamped) is not released.
+      - name: Terms release gate
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: node server/license-worker/terms_meta.mjs check
       # A stalled mirror held this step for over 30 minutes and a release waits on it, so give up on a connection quickly.
       - run: |
           APT="-o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20"
           sudo apt-get $APT update
           sudo apt-get $APT install -y glslang-tools spirv-cross mesa-vulkan-drivers libvulkan-dev g++-mingw-w64-x86-64-posix python3-numpy python3-scipy python3-pil
+      # native/framegen is no longer the Windows engine (native/sbfe2 is, tested in windows-tests). Its shaders stay as the
+      # source of the macOS engine's Metal shaders; run_all.sh also checks the admin helper's rules and the test scene.
       - run: native/framegen/tests/run_all.sh
       # The app's AMD (ADLX) logic over a pretend helper: no Radeon, no window, no NuGet packages.
-      - uses: actions/setup-dotnet@v4
-        with: { dotnet-version: '8.0.x' }
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with: { global-json-file: global.json }
       - run: dotnet run --project app/SystemBoost.Gpu.Tests -c Release
       # The generated text differs between tool versions, so this uses the Vulkan SDK that
       # made the committed file. Update the version here when regenerating with a newer one.
@@ -71,17 +132,86 @@ jobs:
           export PATH="$RUNNER_TEMP/vk/bin:$PATH" LD_LIBRARY_PATH="$RUNNER_TEMP/vk/lib"
           tools/gen_metal.sh
           git diff --exit-code native/framegen-mac/Sources/SBFrameGenMac/GeneratedShaders.swift
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: steps.metal.outcome == 'failure'
         with: { name: GeneratedShaders, path: native/framegen-mac/Sources/SBFrameGenMac/GeneratedShaders.swift }
 
-  windows:
+  # The parts of the app that only mean something on Windows, run as the app has them wired: the whole way of an update with
+  # the real Velopack in a pretend installation (UpdateFlow), the engine start, the boosts and the licence asking the rules
+  # they must ask (Wiring, with a stand-in for the engine), and Authenticode over real files (Update).
+  windows-tests:
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with: { dotnet-version: '8.0.x' }
-      - run: dotnet tool install -g vpk --version 0.0.1298
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with: { global-json-file: global.json }
+      - run: dotnet run --project app/SystemBoost.UpdateFlow.Tests -c Release
+      - run: dotnet run --project app/SystemBoost.Wiring.Tests -c Release
+      # The frame generation engine (native/sbfe2): its own tests (no GPU, no window) and the protocol test, its sample
+      # stdout lines read by the app's own parsers (FrameGenEngine.cs, FgBenchProtocol.cs).
+      - name: Engine tests
+        shell: pwsh
+        run: |
+          cmake -S native/sbfe2 -B native/sbfe2/build -A x64
+          if ($LASTEXITCODE) { exit 1 }
+          cmake --build native/sbfe2/build --config Release --target sbfe2_tests
+          if ($LASTEXITCODE) { exit 1 }
+          native/sbfe2/build/Release/sbfe2_tests.exe
+          if ($LASTEXITCODE) { exit 1 }
+          native/sbfe2/build/Release/sbfe2_tests.exe --samples > "$env:RUNNER_TEMP/samples.txt"
+          if ($LASTEXITCODE) { exit 1 }
+          Get-Content -Raw "$env:RUNNER_TEMP/samples.txt" | dotnet run --project native/sbfe2/tests/app-parser -c Release -p:Tfm=net10.0
+          if ($LASTEXITCODE) { exit 1 }
+      - run: dotnet run --project app/SystemBoost.Update.Tests -c Release
+
+  # Tags only: the same checks the owner's release .cmd runs first (build\windows\prerelease_check.ps1). They install npm
+  # packages and run tests, so they have a machine of their own: nothing of them is on the one that builds the installer.
+  # The native GPU tests and the Linux-only parts run in the tests job above; a failure stops the release.
+  prerelease:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with: { fetch-depth: 0 }   # the release is compared with the previous tag
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with: { global-json-file: global.json }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: '22' }
+      - name: Pre-release checks
+        shell: pwsh
+        run: build\windows\prerelease_check.ps1 -Ci -Version $env:GITHUB_REF_NAME.TrimStart('v')
+
+  windows:
+    runs-on: windows-2022
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      channel: ${{ steps.ver.outputs.channel }}
+      publish: ${{ steps.ver.outputs.publish }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with: { global-json-file: global.json }
+      - run: dotnet tool install -g vpk --version 0.0.1298 --allow-roll-forward
+      # Version and channel: a tag gives both (v0.9.0 -> win, v0.9.1-beta.2 -> win-beta); a dev run gives
+      # <dev_base>-dev.<run number> on win-dev; any other build is the unreleased 0.6.0 on win, as before.
+      - name: Version and channel
+        id: ver
+        shell: pwsh
+        env:
+          DEV_BASE: ${{ github.event_name == 'workflow_dispatch' && inputs.dev_base || '' }}
+        run: |
+          $publish = 'false'
+          if ($env:GITHUB_REF -like 'refs/tags/v*') { $v = $env:GITHUB_REF_NAME.TrimStart('v'); $publish = 'true' }
+          elseif ($env:DEV_BASE) {
+            if ($env:DEV_BASE -notmatch '^\d+\.\d+\.\d+$') { throw "dev_base must look like 0.9.1, not $env:DEV_BASE" }
+            $v = "$env:DEV_BASE-dev.$env:GITHUB_RUN_NUMBER"; $publish = 'true'
+          }
+          else { $v = '0.6.0' }
+          $ch = if ($v -match '-(beta|rc)\b') { 'win-beta' } elseif ($v -match '-dev\b') { 'win-dev' } elseif ($v -match '-') { throw "unknown pre-release tag in $v (use -beta.N, -rc.N or a dev run)" } else { 'win' }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          "channel=$ch" >> $env:GITHUB_OUTPUT
+          "publish=$publish" >> $env:GITHUB_OUTPUT
+          Write-Host "version $v, channel $ch, publish $publish"
       # 서명 켜기 (SSL.com eSigner 기준, 실제 인증서로는 아직 시험하지 않았습니다)
       # 1. 인증서를 eSigner에 등록하고, QR 코드와 함께 나오는 secret code를 저장합니다.
       # 2. GitHub Secrets에 ES_USERNAME, ES_PASSWORD, ES_TOTP_SECRET을 넣습니다.
@@ -112,33 +242,32 @@ jobs:
       - name: Build
         shell: pwsh
         env:
-          # tag builds fetch the previous release so only the changed parts are packed (deltas)
-          VPK_REPO_URL: ${{ startsWith(github.ref, 'refs/tags/v') && format('https://github.com/{0}', github.repository) || '' }}
+          # release builds fetch the previous release of their channel so only the changed parts are packed (deltas)
+          VPK_REPO_URL: ${{ steps.ver.outputs.publish == 'true' && format('https://github.com/{0}', github.repository) || '' }}
           VPK_TOKEN: ${{ github.token }}
         run: |
-          $v = if ($env:GITHUB_REF -like 'refs/tags/v*') { $env:GITHUB_REF_NAME.TrimStart('v') } else { '0.6.0' }
           # No -Adlx: sb_helper is built with SB_ADLX=OFF (no ADLX headers, src/amd_none.cpp) and the app without SB_ADLX
           # (Services/Gpu/AmdBuild.cs). A Radeon PC sees "AMD 드라이버 기능은 아직 준비 중이에요"; frame generation is unchanged.
-          build\windows\build.ps1 -Version $v
-      - uses: actions/upload-artifact@v4
+          build\windows\build.ps1 -Version '${{ steps.ver.outputs.version }}' -Channel '${{ steps.ver.outputs.channel }}'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: SystemBoost-Windows, path: 'dist/windows/Releases/**' }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: download-Windows, path: 'dist/windows/download/*' }
 
-  # Started by hand only; a tag or push never builds or releases the Mac app.
+  # Started by hand only (not by a dev release run); a tag or push never builds or releases the Mac app.
   macos:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.dev_base == ''
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with: { dotnet-version: '8.0.x' }
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with: { global-json-file: global.json }
       - name: Generated Metal shaders compile
         run: python3 tools/check_metal.py
       - name: Refresh Wine runtime manifest (URLs + SHA-256 from the GitHub API)
         env: { GH_TOKEN: '${{ github.token }}' }
         run: tools/update_wine_manifest.sh
-      - run: dotnet tool install -g vpk --version 0.0.1298
+      - run: dotnet tool install -g vpk --version 0.0.1298 --allow-roll-forward
       # 서명 켜기 (실제 인증서로는 아직 시험하지 않았습니다)
       # Apple Developer Program에 가입한 뒤 Developer ID Application, Developer ID Installer 인증서를 만듭니다.
       # 인증서는 Account Holder만 만들 수 있고, 조직으로 가입하면 D-U-N-S 번호가 필요합니다.
@@ -188,38 +317,64 @@ jobs:
         run: |
           v=0.6.0; [[ "$GITHUB_REF" == refs/tags/v* ]] && v="${GITHUB_REF_NAME#v}"
           build/macos/build.sh "$v"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: SystemBoost-macOS-AppleSilicon, path: 'dist/macos/Releases-AppleSilicon/**' }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: SystemBoost-macOS-Intel, path: 'dist/macos/Releases-Intel/**' }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: download-macOS, path: 'dist/macos/download/*' }
 
+  # A tag needs all four jobs; a dev run has no prerelease job (skipped), and nothing else may be skipped.
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [tests, windows]
+    if: >-
+      !cancelled() && needs.windows.outputs.publish == 'true' && needs.tests.result == 'success' && needs.windows-tests.result == 'success' && needs.windows.result == 'success' &&
+      (needs.prerelease.result == 'success' || (needs.prerelease.result == 'skipped' && !startsWith(github.ref, 'refs/tags/v')))
+    needs: [tests, windows-tests, prerelease, windows]
     runs-on: ubuntu-24.04
     permissions: { contents: write }
     env:
-      REPO_URL: https://github.com/${{ github.repository }}
       TOKEN: ${{ github.token }}
-      TAG: ${{ github.ref_name }}
+      TAG: v${{ needs.windows.outputs.version }}
+      CHANNEL: ${{ needs.windows.outputs.channel }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with: { dotnet-version: '8.0.x' }
-      - run: dotnet tool install -g vpk --version 0.0.1298
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with: { global-json-file: global.json }
+      - run: dotnet tool install -g vpk --version 0.0.1298 --allow-roll-forward
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: { path: dist }
-      - name: Upload update packages (Windows only)
+      # Velopack reads the newest 10 published releases (drafts do not count). A beta or dev release must leave the newest
+      # stable release among them after it is added, or installed stable apps would stop finding updates.
+      - name: Stable release stays visible to installed apps
+        if: env.CHANNEL != 'win'
+        env: { GH_TOKEN: '${{ github.token }}' }
         run: |
-          NAME="SystemBoost ${TAG#v}"
-          vpk upload github --repoUrl "$REPO_URL" --token "$TOKEN" --tag "$TAG" --releaseName "$NAME" -o dist/SystemBoost-Windows --channel win --publish
+          at=$(gh api "repos/${{ github.repository }}/releases?per_page=100" --jq '[.[] | select(.draft == false)] | map(.prerelease) | index(false) // 100')
+          echo "newest stable release is at position $at of the published list"
+          if [ "$at" -ge 9 ]; then
+            echo "::error::Publishing this $CHANNEL release would push the newest stable release out of the 10 Velopack reads. Make older beta/dev releases drafts first (they are kept)."
+            exit 1
+          fi
+      # Without --publish: a draft. Apps never see a release before its signed list is there.
+      - name: Upload update packages (Windows only)
+        # also finishes a release an earlier try of this job left half done; a dev run has no tag yet, so it names its commit
+        run: bash build/ci/upload_release.sh "${{ github.repository }}" "$TOKEN" "$TAG" "$CHANNEL" dist/SystemBoost-Windows "$([ "$CHANNEL" = win-dev ] && echo "$GITHUB_SHA")"
       - name: Add the fixed-name downloads for the download page
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           gh release upload "$TAG" dist/download-Windows/SystemBoost-Windows-Setup.exe dist/download-Windows/SystemBoost-Windows-Portable.zip --clobber --repo "${{ github.repository }}"
           [ -f RELEASE_NOTES.md ] && gh release edit "$TAG" --notes-file RELEASE_NOTES.md --repo "${{ github.repository }}" || true
+      # SHA-256 of every file the release holds: for people who check a download (Get-FileHash in PowerShell), and what the
+      # owner's PC compares the files with before signing. A failure fails the job; run again, it finishes the release.
+      - name: Add SHA256SUMS.txt
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          {
+            ( cd dist/download-Windows && sha256sum SystemBoost-Windows-Setup.exe SystemBoost-Windows-Portable.zip ) > SHA256SUMS.txt &&
+            ( cd dist/SystemBoost-Windows && find . -maxdepth 1 -type f ! -name '*.txt' | sed 's|^\./||' | sort | xargs -r sha256sum ) >> SHA256SUMS.txt &&
+            cat SHA256SUMS.txt &&
+            gh release upload "$TAG" SHA256SUMS.txt --clobber --repo "${{ github.repository }}"
+          } || { echo "::error::SHA256SUMS.txt was not uploaded: run this job again"; exit 1; }
       # The public release-only repository (0.8.14+; Services/Updater.cs asks it first). Needs the repository secret
       # RELEASES_REPO_TOKEN: a fine-grained token with "Contents: read and write" on Riye-web/SystemBoost-releases
       # only, which must exist with at least one commit. Without the secret this step warns and skips, and the
@@ -230,7 +385,16 @@ jobs:
           RELEASES_REPO: Riye-web/SystemBoost-releases
         run: |
           if [ -z "$RELEASES_TOKEN" ]; then echo "::warning::RELEASES_REPO_TOKEN is not set: released in ${{ github.repository }} only"; exit 0; fi
-          NAME="SystemBoost ${TAG#v}"
-          vpk upload github --repoUrl "https://github.com/$RELEASES_REPO" --token "$RELEASES_TOKEN" --tag "$TAG" --releaseName "$NAME" -o dist/SystemBoost-Windows --channel win --publish
+          bash build/ci/upload_release.sh "$RELEASES_REPO" "$RELEASES_TOKEN" "$TAG" "$CHANNEL" dist/SystemBoost-Windows
           GH_TOKEN="$RELEASES_TOKEN" gh release upload "$TAG" dist/download-Windows/SystemBoost-Windows-Setup.exe dist/download-Windows/SystemBoost-Windows-Portable.zip --clobber --repo "$RELEASES_REPO"
           if [ -f RELEASE_NOTES.md ]; then GH_TOKEN="$RELEASES_TOKEN" gh release edit "$TAG" --notes-file RELEASE_NOTES.md --repo "$RELEASES_REPO"; fi
+          if [ -f SHA256SUMS.txt ]; then GH_TOKEN="$RELEASES_TOKEN" gh release upload "$TAG" SHA256SUMS.txt --clobber --repo "$RELEASES_REPO" || { echo "::error::SHA256SUMS.txt was not uploaded to $RELEASES_REPO: run this job again"; exit 1; }; fi
+      # Dev releases: only the newest published one stays (this run's is a draft until it is signed); the earlier ones become
+      # drafts (kept, never deleted), so they do not fill the 10 releases Velopack reads. A failure only warns.
+      - name: Older dev releases to drafts
+        if: env.CHANNEL == 'win-dev'
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          for t in $(gh api "repos/${{ github.repository }}/releases?per_page=100" --jq '.[] | select(.draft == false and .prerelease == true) | .tag_name' | grep -- '-dev\.' | grep -vx -- "$TAG" | tail -n +2); do
+            gh release edit "$t" --draft=true --repo "${{ github.repository }}" && echo "draft: $t" || echo "::warning::$t was not made a draft"
+          done

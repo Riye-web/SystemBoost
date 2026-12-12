@@ -31,9 +31,11 @@
 // no KV list), with the time, the kind, the ticket number and its category, never the buyer's text. A failing
 // Durable Object never fails the buyer's request. Deleting a ticket deletes its rows.
 //
-// Money never moves here. The seller refunds a card payment in Lemon Squeezy (its refund webhook already blocks
-// the key, and webhookRefund() below then closes the matching refund ticket), and pays a manual payment back by
-// hand, then presses "환불 완료", which blocks the key(s) and marks the order refunded.
+// Money never moves here. A payment of a payment company (method "pg") is refunded in the dashboard's 결제 tab
+// (src/pay/core.js refundPayment), which blocks the key and closes the matching refund ticket (webhookRefund() below);
+// "환불 완료" is refused for it while the company has paid nothing back. A Lemon Squeezy payment is refunded there (its
+// webhook does the same), and a manual payment is paid back by hand, then "환불 완료" blocks the key(s) and marks the
+// order refunded.
 // Texts quote the licence agreement (Article 9) and decide nothing about eligibility.
 //
 // KV (free plan: 1,000 writes a day for the whole worker, so few writes):
@@ -62,11 +64,12 @@
 // LICENSE_PRIVATE_KEY secret, so without that secret nobody can hash every IPv4 address back to the counter names.
 // Without the secret (local tests only) the salt is empty.
 import { accountsV2Day, accountsV2Open } from "./accounts_gate.js";
+import { isPaySub } from "./pay/util.js";
 import { HELP_HTML } from "./help_page.js";
 import { PRIVACY_HTML } from "./privacy_page.js";
 import { PRIVACY_PREV_HTML } from "./privacy_prev_page.js";
 import { PRE, preShown, preUntil } from "./preorder.js";
-import { TERMS_HTML } from "./terms_page.js";
+import { TERMS_ARCHIVE, TERMS_HELP_NOTICE, TERMS_HTML } from "./terms_page.js";
 
 const DAY = 86400;
 export const LIMITS = {
@@ -90,10 +93,52 @@ const NOTE_ORDER_RE = /^(SB-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4})(?![A-Z0-9-])/;
 const KEY_RE = /^[0-9a-f]{16}$/;
 const TOKEN_RE = /^[0-9a-f]{64}$/;
 const SELLER_FIELDS = ["name", "rep", "address", "bizNo", "mailOrderNo", "email", "phone", "hours"];
-// The seller's details a buyer must see before buying (전자상거래법 seller disclosure); the hours are optional. In live
-// sales mode nothing new is sold while one of them is empty (index.js sellerBlocked).
+// The seller's details a buyer must see before buying (전자상거래법 seller disclosure); the hours are optional. Nothing
+// new is sold while one of them is missing (index.js sellerBlocked).
+// 통신판매업 신고번호: the number, or for a seller the law exempts from reporting the words "신고 면제: <why>", entered as
+// such and shown to buyers exactly as entered. "없음", "면제" or a line without a reason is neither and counts as missing.
+export const MAIL_ORDER_EXEMPT = /^신고 면제: *\S.{4,}$/;
+// Words that hold a place instead of a detail ("준비 중", "없음", "-", ...): never a seller detail, in any field.
+const PLACEHOLDER = /준비\s*중|없음|미정|추후|예정|입력\s*(?:전|중|필요)|미등록|미신고|미발급|해당\s*(?:없|사항|무)|비공개|^(?:n\/?a|tbd|todo|none|null|test|x+|[-–—_.?·*]+|0+)$/i;
+const MAIL_ORDER_NO = /^(?:제\s*)?\d{4}\s*-\s*[가-힣A-Za-z][가-힣A-Za-z0-9]+\s*-\s*\d{3,6}(?:\s*호)?$/;   // 제2026-서울강남-01234호
+export function mailOrderOk(v) {
+  v = String(v ?? "").trim();
+  return MAIL_ORDER_EXEMPT.test(v) || (MAIL_ORDER_NO.test(v) && !PLACEHOLDER.test(v));
+}
+/** 사업자등록번호: 10 digits (123-45-67890) whose last one is the check digit of the other nine. */
+export function bizNoOk(v) {
+  const t = String(v ?? "").trim();
+  if (!/^\d{3}-?\d{2}-?\d{5}$/.test(t)) return false;
+  const d = [...t.replace(/-/g, "")].map(Number), w = [1, 3, 7, 1, 3, 7, 1, 3, 5];
+  if (d.every(x => x === d[0])) return false;   // 000-00-00000 and the like
+  const sum = w.reduce((a, x, i) => a + x * d[i], 0) + Math.floor(d[8] * 5 / 10);
+  return (10 - sum % 10) % 10 === d[9];
+}
+const SELLER_FORMAT = {
+  name: v => [...v].length >= 2,
+  rep: v => [...v].length >= 2,
+  address: v => [...v].length >= 10 && /\d/.test(v),   // a street or lot number
+  bizNo: bizNoOk,
+  mailOrderNo: mailOrderOk,
+  email: v => /^[^\s@]{1,64}@[^\s@.]+(?:\.[^\s@.]+)*\.[A-Za-z]{2,}$/.test(v),
+  phone: v => /^(?:0[1-9]\d{0,2}-?\d{3,4}-?\d{4}|1[5-9]\d{2}-?\d{4})$/.test(v),   // 02-123-4567, 010-1234-5678, 1588-1234
+};
+/** A seller detail a buyer can rely on: the field's format, and no placeholder word (the exemption line keeps its own words). */
+export function sellerFieldOk(f, v) {
+  v = String(v ?? "").trim();
+  if (!v) return false;
+  if (f === "mailOrderNo" && MAIL_ORDER_EXEMPT.test(v)) return true;
+  if (PLACEHOLDER.test(v)) return false;
+  return SELLER_FORMAT[f] ? SELLER_FORMAT[f](v) : true;
+}
 export const SELLER_REQUIRED = SELLER_FIELDS.filter(f => f !== "hours");
-export const sellerGaps = c => SELLER_REQUIRED.filter(f => !String(c?.seller?.[f] ?? "").trim());
+export const sellerGaps = c => SELLER_REQUIRED.filter(f => !sellerFieldOk(f, c?.seller?.[f]));
+const SELLER_HOW = {
+  name: "판매자 이름이나 상호(2자 이상)", rep: "대표자 이름(2자 이상)", address: "사업장 주소(도로명이나 지번의 번호까지)",
+  bizNo: "사업자등록번호 10자리(예: 123-45-67890, 마지막 자리 검증 숫자까지 맞아야 해요)",
+  mailOrderNo: "통신판매업 신고번호(예: 제2026-서울강남-01234호), 신고 의무가 없으면 '신고 면제: 이유'(예: 신고 면제: 직전 연도 거래 50회 미만)",
+  email: "연락받을 메일 주소", phone: "전화번호(예: 02-123-4567, 010-1234-5678, 1588-1234)",
+};
 // GET /seller: the filled-in fields of the seller's details, for the official site and the app (nothing that is not
 // already on /help). CORS for the site's origin only, GET only; cached 300 s.
 const SELLER_PUBLIC = ["name", "rep", "address", "phone", "email", "bizNo", "mailOrderNo", "hours"];
@@ -122,6 +167,7 @@ export const CATEGORIES = [
 ];
 export const REFUND_REASONS = [
   { id: "change_mind", ko: "단순 변심" },
+  { id: "blocked", ko: "산 뒤에 게임이나 기능이 막히거나 없어짐" },
   { id: "not_working", ko: "작동하지 않음 · 표시나 광고와 다름" },
   { id: "double", ko: "중복 결제" },
   { id: "other", ko: "기타" },
@@ -141,8 +187,8 @@ export const DEPOSIT_HOURS = 24, DEPOSIT_WARN_HOURS = 20;
 // compares the Korean text with eula.txt. The agreement is Korean only.
 export const ARTICLE_9 = {
   ko: { title: "제9조 (구매와 청약철회)", items: [
-    "1. 사용자는 키를 받은 날부터 7일 이내에 청약을 철회할 수 있습니다.",
-    "2. 키를 등록해 유료 기능을 쓰기 시작하면 디지털콘텐츠의 제공이 시작된 것으로 보아 청약철회가 제한될 수 있습니다. 판매자는 구매 전에 쓸 수 있는 무료 플랜을 제공합니다. 유료 플랜에만 있는 기능은 구매 전에 써 볼 수 없습니다.",
+    "1. 사용자는 키를 받은 날부터 7일 이내에 청약을 철회할 수 있습니다. 키를 등록하거나 유료 기능을 쓴 뒤에도 같습니다. 판매자는 어떤 구매인지 확인하는 것 말고는 조건을 붙이지 않고, 받은 대금을 모두 돌려줍니다.",
+    "2. 판매자는 구매 전에 쓸 수 있는 무료 플랜을 제공합니다. 유료 플랜에만 있는 기능은 구매 전에 써 볼 수 없습니다.",
     "3. 프로그램이 표시나 광고의 내용과 다르거나 계약과 다르게 제공된 경우, 사용자는 받은 날부터 3개월 이내, 그 사실을 안 날 또는 알 수 있었던 날부터 30일 이내에 청약을 철회할 수 있습니다.",
     "4. 환불이 끝나면 판매자는 해당 키를 막습니다.",
     "5. 청약철회와 환불 문의는 앱이나 도움말 페이지의 고객센터, 또는 판매 페이지에 표시한 연락처로 보냅니다.",
@@ -158,17 +204,17 @@ export const DEFAULT_FAQ = {
     { q: "계좌이체 · 직접 결제는 어떻게 하나요?",
       a: "'★ 플랜'에서 '계좌이체 · 직접 결제'를 고르고 '결제하기'를 누르면 주문 코드(SB-XXXX-XXXX)와 판매자 결제 페이지가 열려요. " + DEPOSIT_GUIDE.ko + " 입금할 때 받는 분 통장 표시(메모)에 주문 코드를 적어 주세요. 웹(/help)에서는 문의 종류 '입금 확인'에 주문 코드를 적어 알려도 돼요. 직접 결제로 산 키는 자동으로 결제되지 않아요(사용권 계약 제3조 제3항). 기간이 끝나기 전에 앱에서 다시 결제하면 새 키의 기간은 이 PC에 등록된 같거나 낮은 플랜의 키가 끝나는 날부터 이어서 세요(앱을 최신 버전으로 업데이트한 경우). 카드 구독은 결제한 날부터 시작해요." },
     { q: "카드 결제와 구독 해지는 어떻게 되나요?",
-      a: "카드 정보는 Lemon Squeezy 결제창에서만 입력하고, SystemBoost 앱과 서버에는 오지도 저장되지도 않아요. 카드 구독으로 산 키는 해지할 때까지 같은 기간마다 자동으로 결제되고, 결제될 때마다 그 기간만큼 연장돼요. 해지는 결제 메일의 구독 관리 링크에서 언제든 할 수 있고, 해지하면 이미 결제한 기간이 끝날 때 무료 플랜으로 돌아가요(제3조 제3항, 2026년 12월 8일 시행)." },
+      a: "지금은 카드 결제를 받지 않아요. 열리면 ★ 플랜 화면에 나와요. 카드 정보는 결제 회사의 결제창에서만 입력하고, SystemBoost 앱과 서버에는 오지도 저장되지도 않아요. 카드 구독으로 산 키는 해지할 때까지 같은 기간마다 자동으로 결제되고, 결제될 때마다 그 기간만큼 연장돼요. 해지는 결제할 때 안내하는 구독 관리 페이지에서 언제든 할 수 있고, 해지하면 이미 결제한 기간이 끝날 때 무료 플랜으로 돌아가요(제3조 제3항, 2026년 12월 8일 시행)." },
     { q: "환불(청약철회)은 어떻게 요청하나요?",
-      a: "사용권 계약 제9조를 따라요. 앱은 고객센터의 '환불 요청' 탭, 웹(/help)은 문의 종류 '환불'로 주문 코드나 키를 보내 주세요. 판매자가 확인하고 답해요. 카드 결제의 환불은 Lemon Squeezy에서 처리되고, 계좌이체 · 직접 결제는 판매자가 직접 돌려 드려요. 환불이 끝나면 판매자는 해당 키를 막아요(제9조 제4항)." },
+      a: "키를 받은 날부터 7일 안이면 키를 등록하고 쓴 뒤에도 전액 돌려드려요(제9조 제1항). 산 뒤에 판매자가 게임이나 기능을 막거나 없앴다면, 바뀐 날부터 30일 안에 요청할 때 그 기간에 낸 돈을 모두 돌려드려요(제9조의2 제4항). 둘 다 3영업일 안에 돌려드려요. 앱은 고객센터의 '환불 요청' 탭, 웹(/help)은 문의 종류 '환불'로 주문 코드나 키를 보내 주세요. 판매자가 확인하고 답해요. 카드 결제의 환불은 결제 회사를 거쳐 결제가 취소되고, 계좌이체 · 직접 결제는 판매자가 직접 돌려 드려요. 환불이 끝나면 판매자는 해당 키를 막아요(제9조 제4항)." },
     { q: "키가 무료 플랜으로 돌아갔어요.",
-      a: "월간 키와 연간 키는 표시된 기간이 끝나면 무료 플랜으로 돌아가요(제3조 제3항). 판매자가 키를 막은 경우(환불, 키 공유 등)에는 앱이 인터넷에 연결된 상태로 켜질 때 무료 플랜으로 돌아가요(제3조 제6항, 제9조 제4항). 이유를 모르겠다면 문의 종류 '결제'로 문의해 주세요." },
+      a: "월간 키와 연간 키는 표시된 기간이 끝나면 무료 플랜으로 돌아가요(제3조 제3항). 판매자가 키 사용을 중지한 경우에는 앱이 인터넷에 연결된 상태로 켜질 때 무료 플랜으로 돌아가요(제3조 제6항, 제9조 제4항). 설정은 그대로 남아요. 궁금한 점은 공식 디스코드나 문의 종류 '결제'로 문의해 주세요." },
     { q: "게임 부스트로 바꾼 설정을 되돌리려면?",
       a: "프로그램은 바꾸기 전 값을 백업하고 되돌리는 기능을 제공해요(제6조 제1항). 왼쪽 '↺ 백업 · 되돌리기'에서 '전체 되돌리기'를 누르세요. 게임 부스트를 썼다면 프로그램을 지우기 전에도 전체 되돌리기를 실행하세요(제11조 제1항)." },
     { q: "프레임 생성을 켜면 게임이 더 빨라지나요?",
       a: "프레임 생성은 게임이 실제로 그리는 프레임을 늘리지 않아요. 프레임 사이의 화면을 만들어 넣어요. 켜면 입력 지연이 늘어나고, 경쟁 게임에는 권장하지 않아요(제7조 제1항·제2항). 실제 결과는 PC, 게임, 설정에 따라 달라요(제7조 제4항)." },
     { q: "안티치트를 쓰는 게임은요?",
-      a: "프로그램은 게임 화면을 캡처해 별도의 오버레이에 표시해요. 게임 프로세스에 코드를 주입하지 않고 게임 메모리와 게임 파일을 바꾸지 않아요(제5조 제1항). 판매자는 안티치트를 쓰는 게임에서 프로그램을 시험하지 않았고, 모든 게임의 이용약관이나 안티치트 정책에 맞는다고 보장하지 않아요. 게임의 정책은 쓰기 전에 직접 확인해 주세요(제5조 제2항·제3항). 게임과 함께 쓰는 것은 사용자의 선택이고 책임도 사용자에게 있어요. 게임사나 안티치트가 계정 정지, 이용 제한, 접속 차단 같은 조치를 해도 판매자는 책임지지 않아요(판매자의 고의나 중대한 과실은 예외, 제5조 제4항, 2027년 1월 8일 시행). 안티치트를 쓰는 게임과 경쟁 게임에서는 쓰지 않는 것을 권해요." },
+      a: "프로그램은 게임 화면을 캡처해 별도의 오버레이에 표시해요. 게임 프로세스에 코드를 주입하지 않고 게임 메모리와 게임 파일을 바꾸지 않아요(제5조 제1항). 판매자는 안티치트를 쓰는 게임에서 프로그램을 시험하지 않았고, 모든 게임의 이용약관이나 안티치트 정책에 맞는다고 보장하지 않아요. 게임의 정책은 쓰기 전에 직접 확인해 주세요(제5조 제2항·제3항). 판매자는 모든 게임, 안티치트와 완전히 호환된다고 보장하지 않아요. 판매자의 잘못 없이 게임사의 정책이나 정책 위반으로 생긴 계정 정지, 이용 제한, 접속 차단 같은 조치는 법이 허용하는 범위에서 판매자의 책임이 제한될 수 있어요. 판매자의 고의나 과실에 따른 책임과 청약철회 · 환불 · 손해배상 같은 소비자의 법정 권리는 그대로예요(제5조 제4항. 2027년 1월 8일부터 시행되는 문구는 새 문구보다 불리하게 적용하지 않고, 새 문구의 시행일은 사용권 계약 머리말과 /terms에 있어요). 안티치트를 쓰는 게임과 경쟁 게임에서는 쓰지 않는 것을 권해요." },
     { q: "사용 통계는 무엇을 보내고, 어떻게 끄나요?",
       a: "앱이 켜져 있는 동안 무작위로 만든 설치 번호, 앱 버전, 운영체제, 플랜, 프레임 생성 배수, 원클릭 게임 부스트 사용 여부를 보내요. 키, 메일, 게임 이름, 하드웨어 정보는 보내지 않아요(제8조 제2항). 앱의 '설정'에서 '사용 통계 보내기'를 끄면 돼요." },
     { q: "회원 비밀번호를 잊었어요.",
@@ -185,6 +231,7 @@ const SAY = {
   done:     { ko: "환불을 마쳤어요." },
   doneKeys: { ko: "환불을 마쳤어요. 환불한 키는 막았어요(사용권 계약 제9조 제4항)." },
   card:     { ko: "Lemon Squeezy에서 카드 환불이 처리됐어요. 환불한 키는 막았어요(사용권 계약 제9조 제4항)." },
+  pg:       { ko: "카드 환불이 처리됐어요. 카드사에 따라 명세서에는 며칠 뒤에 보일 수 있어요. 환불한 키는 막았어요(사용권 계약 제9조 제4항)." },
   // a 입금 확인 (deposit) ticket, approved or rejected from the dashboard (POST /admin/api/support/deposit)
   depositOk: { ko: code => "입금을 확인했어요. 키를 보냈어요. 앱의 '★ 플랜' 화면에서 바로 확인할 수 있어요. 키가 보이지 않으면 '★ 플랜'의 '주문 코드로 키 받기' 칸에 주문 코드 " + code + "를 넣어 주세요." },
   depositNo: { ko: r => "입금을 확인하지 못해 이 주문을 거절했어요. 사유: " + r + "\n궁금한 점은 이 문의에 답장해 주세요." },
@@ -507,7 +554,9 @@ async function refundFacts(env, h, order, keyId, typed) {   // typed: the record
   if (k) facts.keyId = kid;
   if (other) { facts.mismatch = true; facts.otherKeyId = other.keyId; set("otherOrder", other.order); }
   // no order record (expired): a key issued for a code without a subscription was a direct payment
-  const method = o?.method === "card" || o?.method === "manual" ? o.method : k?.sub ? "card" : k?.src === "payment" && code ? "manual" : "unknown";
+  // "pg": a payment company of the payment layer (Toss, PortOne); "card": Lemon Squeezy
+  const method = o?.method === "pg" || isPaySub(k?.sub) ? "pg" : o?.method === "card" || o?.method === "manual" ? o.method : k?.sub ? "card"
+               : k?.src === "payment" && code ? ((await h.payOf?.(env, code)) ? "pg" : "manual") : "unknown";
   return { facts, method, key: k ? kid : "" };
 }
 
@@ -785,7 +834,10 @@ export async function support(req, url, env, h, ctx) {
 // ?lang=en shows the same Korean page.
 export function helpPage(url) {
   const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
-  const html = HELP_HTML.replaceAll("__NONCE__", nonce);
+  let html = HELP_HTML.replaceAll("__NONCE__", nonce);
+  // The coming revision of the licence agreement (terms.json via build_terms.mjs), until 30 days after it is in force.
+  if (TERMS_HELP_NOTICE.html && Date.now() < TERMS_HELP_NOTICE.until)
+    html = html.replace('<div id="terms" class="box terms" hidden>', () => TERMS_HELP_NOTICE.html + '\n<div id="terms" class="box terms" hidden>');
   return new Response(html, { headers: {
     "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
     "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
@@ -859,6 +911,20 @@ function withPreorder(page, env) {
     .replace('<nav class="toc"', () => '<div class="prenote" id="preorder-note"><p>' + T.box + '</p></div>\n<nav class="toc"')
     .replace("</main>", () => section + "</main>");
 }
+// How long paid orders are kept changed (5 years, pay/util.js KEEP_PAID) while the policy above still says 90 days for
+// every order, word for word: a box under the date says what is different. The new policy has it in its table.
+export const PRIVACY_KEEP = "주문 보관 기간 안내: 결제가 확인된 주문과 환불한 주문은 전자상거래 등에서의 소비자보호에 관한 법률에 따라 마지막으로 바뀐 날부터 5년 동안 보관해요(제2조의 '주문' 90일 대신 적용해요). 결제가 확인되지 않은 주문은 그대로 90일이에요. 보관하는 항목은 바뀌지 않아요.";
+// The same for what else is different from the policy above until the new one is in force: each also in privacy.ko.md.
+export const PRIVACY_NOW = [
+  "키 기록 보관 기간: 키 기록(키 전체, 메일 주소, 메모)과 메일 주소로 키를 찾는 색인은 '정하지 않음' 대신, 키를 쓸 수 있는 동안과 키의 기간이 끝나거나 막힌 날부터 결제한 키 5년, 그 밖의 키 1년이에요. 막은 키의 식별 번호는 그 키에 적힌 기간이 끝날 때까지(기간이 없는 키는 계속) 남겨요.",
+  "앱의 연결: 앱 0.9.0부터 키나 회원이 없어도 앱을 켤 때와 켜 둔 동안 하루에 한 번까지 판매자 서버에서 게임 호환성 목록과 기능 스위치를 받고, ★ 플랜 화면을 열면 판매 상태를 물어봐요. 이때 앱 버전과 IP 주소가 Cloudflare에 전달되고, 판매자는 이 요청을 저장하지 않아요.",
+  "카드 결제: 지금은 카드 결제를 받지 않아요. 아래의 Lemon Squeezy에 관한 내용은 해당하는 사람이 없어요. 카드 결제를 열기 전에 결제 회사와 처리하는 정보를 이 방침에 적고 알려요.",
+  "광고 메일: 공식 사이트에서 사전예약하며 광고성 정보 수신에 동의한 분께 보내는 정식 출시 알림 메일 1회만 보내요. 그 밖의 광고 메일은 보내지 않아요.",
+];
+export const PRIVACY_KEEP_CSS = ".keepnote{background:var(--card);border:1px solid var(--accent);border-radius:12px;padding:12px 16px;margin:18px 0}\n";
+const withOrderKeep = page => page
+  .replace("</style>", () => PRIVACY_KEEP_CSS + "</style>")
+  .replace('<nav class="toc"', () => '<div class="keepnote" id="order-keep"><p>' + escHtml(PRIVACY_KEEP) + '</p>' + PRIVACY_NOW.map(t => '<p>' + escHtml(t) + '</p>').join("") + '</div>\n<nav class="toc"');
 // Korean only: ?lang=en shows the same Korean page.
 export async function privacyPage(url, env) {
   const c = await supportConfig(env), v = privacyBlanks(c), T = PRIVACY_NEXT.ko;
@@ -875,7 +941,7 @@ export async function privacyPage(url, env) {
   } else {
     page = !start ? PRIVACY_PREV_HTML.ko
          : withNotice(PRIVACY_PREV_HTML.ko, escHtml(T.box(dayText(start))) + ' <a href="' + privacyHref(true) + '">' + escHtml(T.link) + "</a>");
-    page = withPreorder(page, env);
+    page = withPreorder(withOrderKeep(page), env);
   }
   const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
   const html = page.replaceAll("__NONCE__", nonce)
@@ -910,7 +976,10 @@ export async function termsPage(url, env) {
   const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
   let c = null;
   try { c = await supportConfig(env); } catch { /* the agreement still shows */ }
-  const page = TERMS_HTML.replace("</style>", () => TERMS_SELLER_CSS + "</style>").replace("</main>", () => "</main>\n" + sellerBlock(c));
+  // ?v=<version>: an earlier version kept in terms_page.js (the one binding until the current one is in force).
+  const v = url?.searchParams?.get("v");
+  const base = v && Object.hasOwn(TERMS_ARCHIVE, v) ? TERMS_ARCHIVE[v] : TERMS_HTML;
+  const page = base.replace("</style>", () => TERMS_SELLER_CSS + "</style>").replace("</main>", () => "</main>\n" + sellerBlock(c));
   return new Response(page.replaceAll("__NONCE__", nonce), { headers: {
     "content-type": "text/html; charset=utf-8", "cache-control": "no-store",
     "content-security-policy": `default-src 'none'; style-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
@@ -1026,6 +1095,12 @@ async function otherKeys(env, t, h) {
   return recs.map(m => keyRow(m, h));
 }
 
+// The payment-company payment a refund request is about: {id, refunded, left}, or null when it is not one (also for
+// requests stored before the method "pg" was known). The payment of the key the request names, else of its order code.
+async function pgPayment(env, t, h) {
+  const f = t.refund?.facts || {};
+  return typeof h.payOf === "function" ? await h.payOf(env, t.order || f.order || "", String(f.sub || ""), f.mismatch ? "" : String(f.keyId || "")) : null;
+}
 // Only a paid (approved) order becomes "refunded"; a request, a rejected or an unknown order stays as it is.
 async function markRefunded(env, h, o) {
   if (o?.status !== "approved") return false;
@@ -1055,6 +1130,9 @@ export async function supportAdmin(env, route, body, url, h) {
     case "POST /support/config": {
       const r = checkConfig(body);
       if (r.error) return { status: 400, error: r.error };
+      // an empty field may wait (sales stay closed until it is filled); a filled one must be the real thing
+      const bad = SELLER_REQUIRED.find(f => r.config.seller[f] && !sellerFieldOk(f, r.config.seller[f]));
+      if (bad) return { status: 400, field: bad, error: SELLER_HOW[bad] + "를 적어 주세요. '준비 중', '없음', '-' 같은 말은 받지 않아요. 모르면 비워 두세요(판매가 열리지 않아요). 구매자에게 적은 그대로 보여요" };
       await env.LICENSES.put("config:support", JSON.stringify(r.config));
       await h.audit(env, "admin", "고객센터 설정", (r.config.open ? "문의 받기" : "문의 닫음") + " · 청약철회 " + r.config.refundDays + "일 · FAQ " + r.config.faq.length + "개");
       return { config: r.config };
@@ -1072,8 +1150,10 @@ export async function supportAdmin(env, route, body, url, h) {
   switch (route) {
     case "GET /support/ticket": {
       if (!t) return nf;
-      const other = await otherKeys(env, t, h);
-      return { ticket: adminView(t), keys: await keysFor(env, t, h), ...(other ? { otherKeys: other } : {}),
+      const other = await otherKeys(env, t, h), pg = t.refund && t.refund.status !== "done" ? await pgPayment(env, t, h) : null;
+      if (pg) t.refund.method = "pg";
+      const o = t.refund && !pg && (t.order || t.refund.facts?.order) ? await h.getOrder(env, t.order || t.refund.facts.order) : null;
+      return { ticket: adminView(t), ...(pg ? { payment: pg } : {}), ...(o?.amount > 0 ? { paid: o.amount } : {}), keys: await keysFor(env, t, h), ...(other ? { otherKeys: other } : {}),
                ...(t.cat === "deposit" ? { depositOrder: await depositOrder(env, h, t.order) } : {}) };
     }
     // A 입금 확인 ticket: approve (issue the key exactly as 판매·키's '승인' does, index.js approveOrder) or reject (the
@@ -1166,7 +1246,12 @@ async function refundAction(env, t, body, h) {
     await h.audit(env, "admin", "환불 거절", [t.id, code, reason].filter(Boolean).join(" · "));
     return { ticket: adminView(t) };
   }
-  // done: the seller has paid the money back (by hand, or in Lemon Squeezy)
+  // done: the seller has paid the money back (by hand, or in Lemon Squeezy). A payment company's payment says itself
+  // whether it was paid back: not before that (refunding it in the 결제 tab closes this request on its own).
+  const pg = await pgPayment(env, t, h);
+  if (pg && !(pg.refunded > 0))
+    return { status: 409, payment: pg.id, error: "결제 회사(카드)로 받은 결제(" + pg.id + ")예요. 아직 돌려준 돈이 없어서 '환불 완료'로 바꾸지 않았어요. '결제' 탭에서 이 결제를 열어 환불하세요. 환불되면 이 요청도 '환불 완료'로 바뀌어요." };
+  if (pg) r.method = "pg";
   const all = await keysFor(env, t, h), o = code ? await h.getOrder(env, code) : null;
   if (!all.length && o?.status !== "approved")
     return { status: 409, error: "이 요청에는 막을 키가 없고, 승인된(결제가 확인된) 주문도 아니에요. 주문 코드와 키를 확인해 주세요" +
@@ -1250,10 +1335,11 @@ async function closeRefund(env, keyId, h, revoked) {
   if (!r || r.status === "done" || (f.keyId !== keyId && (f.mismatch || t.keyId !== keyId))) return false;
   Object.assign(r, { status: "done", decidedAt: now(), revoked: revoked.slice(0, 50) });
   delete r.rejectReason;
-  if (r.method === "unknown") r.method = "card";
+  if (await pgPayment(env, t, h)) r.method = "pg";
+  else if (r.method === "unknown") r.method = "card";
   const code = t.order || f.order || "";
   if (code) { await markRefunded(env, h, await h.getOrder(env, code)); await dropClaims(env, code); }
-  say(t, SAY.card.ko);
+  say(t, (r.method === "pg" ? SAY.pg : SAY.card).ko);
   t.status = "answered";
   await save(env, t);
   await feedNote(env, h, null, "card", t);

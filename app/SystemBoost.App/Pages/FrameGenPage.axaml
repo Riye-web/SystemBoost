@@ -19,11 +19,30 @@
       </Border>
     </Grid>
     <TextBlock DockPanel.Dock="Bottom" Classes="muted" TextWrapping="Wrap" Text="{Binding Status}" Margin="2,12,0,0" />
-    <!-- the game-use notice, always on screen (GameNotice.Short; '자세히' opens the whole text) -->
+    <ScrollViewer x:Name="PageScroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+    <DockPanel x:Name="PageBody" Margin="0,0,12,0">
+    <!-- the game-use notice, always on the page (GameNotice.Short; '자세히' opens the whole text) -->
     <Border DockPanel.Dock="Top" Classes="card" Margin="0,0,0,20" Padding="14,10" BorderBrush="{StaticResource SbOrange}" BorderThickness="1">
       <Grid ColumnDefinitions="*,Auto">
         <TextBlock x:Name="GameNoteText" Classes="label" TextWrapping="Wrap" FontWeight="Bold" VerticalAlignment="Center" />
         <Button x:Name="GameNoteMore" Grid.Column="1" Classes="ghost" Padding="12,6" Margin="12,0,0,0" VerticalAlignment="Center" />
+      </Grid>
+    </Border>
+    <!-- protection mode: the chosen game, the anti-cheat found around it, its status in the list, and why it is blocked
+         (Services/GameCompat; the engine decides again at every start and while it runs) -->
+    <Border DockPanel.Dock="Top" Classes="card" Margin="0,0,0,20" Padding="14,10" BorderBrush="{StaticResource SbOrange}" BorderThickness="1">
+      <Grid ColumnDefinitions="*,Auto">
+        <StackPanel Spacing="6">
+          <TextBlock Classes="label accent" FontWeight="Bold" Text="게임 호환성 · 보호 모드" />
+          <TextBlock Classes="muted" TextWrapping="Wrap" Text="{Binding CompatLines}" />
+          <TextBlock Classes="label" TextWrapping="Wrap" Classes.accent="{Binding CompatBlocked}" Text="{Binding CompatVerdict}" />
+          <TextBlock Classes="label accent" TextWrapping="Wrap" FontWeight="Bold" Text="{Binding CompatStopNote}" IsVisible="{Binding HasCompatStopNote}" />
+          <TextBlock x:Name="CompatNoteText" Classes="muted" TextWrapping="Wrap" />
+        </StackPanel>
+        <StackPanel Grid.Column="1" Spacing="8" Margin="12,0,0,0" VerticalAlignment="Center">
+          <Button x:Name="CompatReportButton" Classes="ghost" Content="호환성 문제 신고" HorizontalAlignment="Stretch" />
+          <Button x:Name="CompatListButton" Classes="ghost" Content="알려진 게임 목록" HorizontalAlignment="Stretch" />
+        </StackPanel>
       </Grid>
     </Border>
     <!-- AMD Fluid Motion Frames is on as well: SystemBoost never turns it off, the user picks one -->
@@ -38,15 +57,15 @@
       </Grid>
     </Border>
 
-    <Grid ColumnDefinitions="1.25*,20,*">
+    <Grid x:Name="PageColumns" ColumnDefinitions="1.25*,20,*">
       <!-- left column -->
       <StackPanel Grid.Column="0" Spacing="20">
         <Border Classes="card">
           <StackPanel Spacing="14">
             <StackPanel Orientation="Horizontal" Spacing="8">
               <TextBlock Classes="h2" Text="실시간 측정" />
-              <Border BorderBrush="{StaticResource SbOrange}" BorderThickness="1" CornerRadius="6" Padding="6,1">
-                <TextBlock Text="LIVE" FontSize="11" Foreground="{StaticResource SbOrange}" FontWeight="SemiBold" />
+              <Border BorderBrush="{StaticResource SbOrange}" BorderThickness="1" CornerRadius="6" Padding="6,1" IsVisible="{Binding Running}">
+                <TextBlock Text="실행 중" FontSize="11" Foreground="{StaticResource SbOrange}" FontWeight="SemiBold" />
               </Border>
             </StackPanel>
             <Grid ColumnDefinitions="*,12,*,12,*,12,*" RowDefinitions="Auto,12,Auto">
@@ -61,7 +80,7 @@
               </Border>
               <Border Grid.Column="4" Classes="tile"><StackPanel Spacing="6"><TextBlock Classes="muted" Text="현재 배수" />
                 <TextBlock Classes="big"><Run Text="{Binding Multiplier}" /><Run Text=" 배" FontSize="13" Foreground="{StaticResource SbMuted}" /></TextBlock></StackPanel></Border>
-              <Border Grid.Column="6" Classes="tile"><StackPanel Spacing="6"><TextBlock Classes="muted" Text="추가 지연 (추정)" />
+              <Border Grid.Column="6" Classes="tile"><StackPanel Spacing="6"><TextBlock x:Name="LatencyLabel" Classes="muted" Text="추가 지연 (추정)" />
                 <TextBlock Classes="big"><Run Text="{Binding Latency}" /><Run Text=" ms" FontSize="13" Foreground="{StaticResource SbMuted}" /></TextBlock></StackPanel></Border>
               <Border Grid.Row="2" Classes="tile"><StackPanel Spacing="6"><TextBlock Classes="muted" Text="생성 GPU 시간" />
                 <TextBlock Classes="big"><Run Text="{Binding GenMs}" /><Run Text=" ms/장" FontSize="13" Foreground="{StaticResource SbMuted}" /></TextBlock></StackPanel></Border>
@@ -72,6 +91,7 @@
               <Border Grid.Row="2" Grid.Column="6" Classes="tile"><StackPanel Spacing="6"><TextBlock Classes="muted" Text="GPU 간 전송" />
                 <TextBlock Classes="big"><Run Text="{Binding Transfer}" /><Run Text=" ms" FontSize="13" Foreground="{StaticResource SbMuted}" /></TextBlock></StackPanel></Border>
             </Grid>
+            <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap" Text="지연, GPU 시간, 늦은 프레임, GPU 간 전송은 낮을수록 좋아요" />
             <Border Classes="tile" Padding="0" Height="150" ClipToBounds="True">
               <p:FpsChart x:Name="Chart" />
             </Border>
@@ -104,7 +124,7 @@
       </StackPanel>
 
       <!-- right column: settings -->
-      <Border Grid.Column="2" Classes="card">
+      <Border x:Name="SettingsCard" Grid.Column="2" Classes="card">
         <DockPanel>
           <TextBlock DockPanel.Dock="Top" Classes="h2" Text="프레임 생성 설정" Margin="0,0,0,6" />
           <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Spacing="10" Margin="0,16,0,0">
@@ -123,7 +143,7 @@
             <Border Classes="row">
               <StackPanel Spacing="8">
                 <StackPanel Spacing="2"><TextBlock Classes="label" Text="배수" />
-                  <TextBlock Classes="muted" Text="자동 = 모니터 주사율에 맞춰 채움" /></StackPanel>
+                  <TextBlock x:Name="ModeHint" Classes="muted" TextWrapping="Wrap" Text="자동 = 모니터 주사율에 맞춰 채움" /></StackPanel>
                 <Border Classes="segbox" HorizontalAlignment="Right"><StackPanel x:Name="ModeSeg" Orientation="Horizontal">
                   <ToggleButton Classes="seg" Content="자동" Tag="auto" /><ToggleButton Classes="seg" Content="2배" Tag="x2" />
                   <ToggleButton Classes="seg" Content="3배" Tag="x3" /><ToggleButton Classes="seg" Content="4배" Tag="x4" />
@@ -131,7 +151,7 @@
                   <ToggleButton Classes="seg" Content="끄기" Tag="off" /></StackPanel></Border>
               </StackPanel>
             </Border>
-            <Border Classes="row">
+            <Border Classes="row" IsVisible="{Binding ShowPacingOptions}">
               <Grid ColumnDefinitions="*,Auto">
                 <TextBlock Classes="label" Text="자동 최대 배수" VerticalAlignment="Center" />
                 <Border Grid.Column="1" Classes="segbox"><StackPanel x:Name="MaxSeg" Orientation="Horizontal">
@@ -140,7 +160,7 @@
                   <ToggleButton Classes="seg" Content="8" Tag="8" /></StackPanel></Border>
               </Grid>
             </Border>
-            <Border Classes="row">
+            <Border Classes="row" IsVisible="{Binding ShowPacingOptions}">
               <StackPanel Spacing="8">
                 <StackPanel Spacing="2"><TextBlock Classes="label" Text="출력 프레임" />
                   <TextBlock Classes="muted" TextWrapping="Wrap" Text="초당 몇 프레임까지 만들지 직접 정해요. 모니터 주사율보다 높게도 고를 수 있어요" /></StackPanel>
@@ -156,7 +176,7 @@
             <Border Classes="row">
               <Grid ColumnDefinitions="*,Auto">
                 <StackPanel Spacing="2"><TextBlock Classes="label" Text="품질" />
-                  <TextBlock Classes="muted" TextWrapping="Wrap" Text="높을수록 GPU를 더 써요. 밀리면 자동으로 낮춰요" /></StackPanel>
+                  <TextBlock Classes="muted" TextWrapping="Wrap" Text="높을수록 GPU를 더 써요. 그래픽카드가 따라가지 못하면 한 단계씩 낮춰요" /></StackPanel>
                 <Border Grid.Column="1" Classes="segbox"><StackPanel x:Name="QualitySeg" Orientation="Horizontal">
                   <ToggleButton Classes="seg" Content="저사양" Tag="low" /><ToggleButton Classes="seg" Content="성능" Tag="performance" />
                   <ToggleButton Classes="seg" Content="균형" Tag="balanced" />
@@ -166,29 +186,21 @@
             <Border Classes="row">
               <Grid ColumnDefinitions="*,Auto">
                 <StackPanel Spacing="2"><TextBlock Classes="label" TextWrapping="Wrap" Text="프레임 생성 GPU (듀얼 GPU)" />
-                  <TextBlock Classes="muted" TextWrapping="Wrap" Text="그래픽이 둘인 PC(내장 + 외장)에서만 써요. 내장 그래픽에 맡기면 외장 GPU는 게임만 처리 · 울트라 전용" /></StackPanel>
+                  <TextBlock Classes="muted" TextWrapping="Wrap" Text="그래픽이 둘인 PC(내장 + 외장)에서만 써요 · 울트라 전용" />
+                  <TextBlock Classes="muted" TextWrapping="Wrap" Text="오히려 느려질 수 있어요. 특히 모니터가 외장 그래픽카드에 꽂혀 있으면 화면이 두 GPU 사이를 오가요. 효과를 잰 기록이 아직 없으니 '실제 게임 측정'으로 켜기 전과 후를 먼저 재 보세요. 기본 캡처(WGC)에서는 'GPU 간 전송' 시간을 재지 못해서 '—'로 나와요" /></StackPanel>
                 <ComboBox Grid.Column="1" ItemsSource="{Binding Gpus}" SelectedItem="{Binding SelectedGpu}" VerticalAlignment="Center" />
               </Grid>
             </Border>
             <Border Classes="row" IsVisible="{Binding ShowCaptureOption}">
               <Grid ColumnDefinitions="*,Auto">
                 <StackPanel Spacing="2"><TextBlock Classes="label" Text="캡처 방식" />
-                  <TextBlock Classes="muted" TextWrapping="Wrap" Text="WGC = 게임 창만 캡처해요 (기본, 듀얼 GPU에 권장)" />
+                  <TextBlock Classes="muted" TextWrapping="Wrap" Text="WGC = 게임 창만 캡처해요 (기본)" />
                   <TextBlock Classes="muted" TextWrapping="Wrap" Text="DXGI = 모니터 화면을 캡처해요. 게임 위에 뜬 창도 함께 잡혀요" />
                   <TextBlock Classes="muted" TextWrapping="Wrap" Foreground="{StaticResource SbOrange}"
                              Text="주의: DXGI는 게임 전체를 덮는 최상위 창을 클릭이 통과하고 화면 캡처에서 숨긴 채로 띄워요. 게임 보안 프로그램(안티치트)이 이런 창을 핵 오버레이로 볼 수 있어요. 실제 안티치트에서 시험하지 않았고, 계정 정지로 이어질 수 있어요. 안티치트가 있는 온라인 게임에서는 고르지 마세요" />
                   <TextBlock Classes="muted" TextWrapping="Wrap" Text="WGC로 시작하지 못하면 DXGI로 혼자 바꾸지 않고, 멈춘 뒤 알려 드려요" /></StackPanel>
                 <Border Grid.Column="1" Classes="segbox"><StackPanel x:Name="CaptureSeg" Orientation="Horizontal">
                   <ToggleButton Classes="seg" Content="WGC" Tag="wgc" /><ToggleButton Classes="seg" Content="DXGI" Tag="dxgi" /></StackPanel></Border>
-              </Grid>
-            </Border>
-            <Border Classes="row" IsVisible="{Binding ShowLimitOption}">
-              <Grid ColumnDefinitions="*,Auto">
-                <StackPanel Spacing="2"><TextBlock Classes="label" Text="GPU 여유가 없으면 게임 프레임 자동 제한" />
-                  <TextBlock Classes="muted" TextWrapping="Wrap" Text="NVIDIA 드라이버의 이 게임 프로필에 '최대 프레임 속도'를 써서 게임 프레임을 4분의 3쯤(최저 20fps)으로 낮춰요. 프레임 생성이 돌 자리를 만들어요" />
-                  <TextBlock Classes="muted" TextWrapping="Wrap" Text="라데온·인텔은 앱이 대신 바꿀 수 없어서, 게임에서 맞출 fps 숫자를 알려 드려요" />
-                  <TextBlock Classes="muted" TextWrapping="Wrap" Text="프레임 생성이나 이 설정을 끄면 드라이버 프로필의 원래 값으로 되돌려요. 게임을 다시 켜야 적용되는 제한은 앱을 닫을 때, 앱이 비정상 종료됐으면 다음에 앱을 켤 때 되돌려요 · 처음 한 번 관리자 권한을 물어볼 수 있어요" /></StackPanel>
-                <ToggleSwitch Grid.Column="1" IsChecked="{Binding AutoLimit}" OnContent="" OffContent="" />
               </Grid>
             </Border>
             <Border Classes="note" Margin="0,14,0,0">
@@ -198,5 +210,7 @@
         </DockPanel>
       </Border>
     </Grid>
+    </DockPanel>
+    </ScrollViewer>
   </DockPanel>
 </UserControl>

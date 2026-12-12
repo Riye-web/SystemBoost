@@ -59,18 +59,30 @@ endif()
 
 # Native tests, off by default (build.ps1 does not build them): cmake -DSBFG_TESTS=ON
 #   bench_test  benchmark command line, stdout lines and time plan; needs no GPU
+#   capture_watch_test  a still game or a lost capture, slow copies, the latency label; needs no GPU
+#   passthrough_test  upscaling alone gives the same picture without the analysis; on WARP, Microsoft's software GPU
+#   frametimes_test  frame gaps for the app's real-game measurement (--frame-times); needs no GPU
 #   gen_bench   GPU time per quality on the default adapter (loads the GPU: not while a game runs)
 option(SBFG_TESTS "Build the native tests" OFF)
 if(SBFG_TESTS)
     add_executable(bench_test tests/bench_test.cpp)
     target_include_directories(bench_test PRIVATE src)
+    add_executable(frametimes_test tests/frametimes_test.cpp)
+    target_include_directories(frametimes_test PRIVATE src)
+    add_executable(capture_watch_test tests/capture_watch_test.cpp)
+    target_include_directories(capture_watch_test PRIVATE src)
+    add_executable(passthrough_test tests/passthrough_test.cpp src/FrameGenGpu.cpp)
+    target_include_directories(passthrough_test PRIVATE src)
+    target_compile_definitions(passthrough_test PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
+        WINVER=0x0A00 _WIN32_WINNT=0x0A00)
+    target_link_libraries(passthrough_test PRIVATE d3d11 dxgi d3dcompiler user32)
     add_executable(gen_bench tests/gen_bench.cpp src/Bench.cpp src/FrameGenGpu.cpp src/Gpu.cpp)
     target_include_directories(gen_bench PRIVATE src)
     target_compile_definitions(gen_bench PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX
         WINVER=0x0A00 _WIN32_WINNT=0x0A00)
     target_link_libraries(gen_bench PRIVATE d3d11 dxgi d3dcompiler user32)
     if(MSVC)
-        foreach(T bench_test gen_bench)
+        foreach(T bench_test frametimes_test capture_watch_test passthrough_test gen_bench)
             target_compile_options(${T} PRIVATE /W4 /permissive- /EHsc /utf-8)
             set_property(TARGET ${T} PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
         endforeach()

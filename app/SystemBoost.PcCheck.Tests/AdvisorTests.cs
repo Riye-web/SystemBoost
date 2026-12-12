@@ -81,10 +81,10 @@ internal static class AdvisorTests
             T.Equal(30.0 + 15.0, PcAdvisor.FgCostMs(1, 0.5, 60, 2), "60 Hz, 2x");
         });
 
-        T.Test("fg: 60 Hz, fast GPU -> auto, 2x (the game keeps 30 fps), best quality", () =>
+        T.Test("fg: 60 Hz, fast GPU -> 2x fixed (the game keeps 30 fps), best quality", () =>
         {
             var fg = Get(Rec(Specs(hz: 60)), "fg");
-            T.Equal(new FgChoice("auto", 2, "quality"), fg.FrameGen, "choice");
+            T.Equal(new FgChoice("x2", 2, "quality"), fg.FrameGen, "choice");
             T.Check(fg.Applicable && fg.SelectedByDefault, "applicable and selected");
             T.Equal(RecKind.FrameGen, fg.Kind, "kind");
             Contains(fg.Reason, "측정: 2560×1440", "resolution");
@@ -92,7 +92,8 @@ internal static class AdvisorTests
             Contains(fg.Reason, "생성 0.45 ms", "measured generation");
             Contains(fg.Reason, "원본은 30 fps", "source fps");
             Contains(fg.Reason, "효과는 게임마다 달라요", "unmeasured in games");
-            T.Equal("자동 · 최대 2배 · 품질 '품질'", fg.Proposed, "proposed");
+            T.Equal("2배 고정 · 품질 '품질'", fg.Proposed, "proposed");
+            Contains(fg.Reason, "넘는 프레임은 화면에 표시되지 않고", "output = source x multiplier");
             T.Equal("꺼짐", fg.Current, "current");
         });
 
@@ -104,7 +105,7 @@ internal static class AdvisorTests
                 var amd = Get(Rec(Specs(hz: hz, gpus: new[] { radeon })), "fg");
                 var nv = Get(Rec(Specs(hz: hz)), "fg");
                 T.Equal(nv.FrameGen, amd.FrameGen, $"{hz} Hz: choice");
-                T.Check(amd.FrameGen?.Mode == "auto" && amd.Applicable, $"{hz} Hz: on and applicable");
+                T.Check(amd.FrameGen?.Mode is "x2" or "x4" or "x8" && amd.Applicable, $"{hz} Hz: on and applicable");
                 T.Equal(nv.Reason, amd.Reason, $"{hz} Hz: reason");
             }
         });
@@ -112,24 +113,24 @@ internal static class AdvisorTests
         T.Test("fg: 144 Hz, fast GPU -> 4x (6x would leave 24 fps), quality", () =>
         {
             var fg = Get(Rec(Specs(hz: 144)), "fg");
-            T.Equal(new FgChoice("auto", 4, "quality"), fg.FrameGen, "choice (fits at 2x too: 133 ms)");
+            T.Equal(new FgChoice("x4", 4, "quality"), fg.FrameGen, "choice");
             Contains(fg.Reason, "GPU 시간의 10%", "cost 99 ms a second");
-            T.Check(!fg.Reason.Contains("2배로 도는데"), "no 2x note when it changed nothing");
         });
 
-        T.Test("fg: 240 Hz, fast GPU -> 8x; quality fits at 8x (137 ms) but not at 2x (222 ms) -> balanced, said", () =>
+        T.Test("fg: 240 Hz, fast GPU -> 8x fixed; quality fits at 8x (137 ms)", () =>
         {
             var fg = Get(Rec(Specs(hz: 240)), "fg");
-            T.Equal(new FgChoice("auto", 8, "balanced"), fg.FrameGen, "choice");
-            Contains(fg.Reason, "2배에서는 '품질' 품질이 GPU 시간의 22%를 써서 '균형' 품질을 골랐어요", "the 2x note");
+            T.Equal(new FgChoice("x8", 8, "quality"), fg.FrameGen, "choice");
+            T.Check(!fg.Reason.Contains("2배로 도는데"), "no note on an automatic 2x: the engine has none");
             Contains(fg.Reason, "240 Hz를 8배로 채우면 원본은 30 fps", "the chosen multiplier");
         });
 
-        T.Test("fg: 360 Hz, fast GPU -> 8x; quality over budget at 8x, balanced over at 2x (216 ms) -> performance", () =>
+        T.Test("fg: 360 Hz, fast GPU -> 8x fixed; quality over budget at 8x -> the best that fits there", () =>
         {
             var fg = Get(Rec(Specs(hz: 360)), "fg");
-            T.Equal(new FgChoice("auto", 8, "performance"), fg.FrameGen, "choice");
-            Contains(fg.Reason, "'균형' 품질이 GPU 시간의 22%를 써서 '성능' 품질을 골랐어요", "the note names the best quality at 8x");
+            T.Equal(8, fg.FrameGen!.MaxMul, "8x");
+            T.Equal("x8", fg.FrameGen.Mode, "fixed");
+            T.Check(fg.FrameGen.Quality != "quality", "quality is over budget at 8x");
         });
 
         T.Test("fg: 239 Hz (a 239.76 Hz screen) still gets 8x", () =>
@@ -138,18 +139,15 @@ internal static class AdvisorTests
         T.Test("fg: 60 Hz, slow GPU -> 2x on balanced (quality would take 294 ms)", () =>
         {
             var fg = Get(Rec(Specs(hz: 60), Bench(Slow())), "fg");
-            T.Equal(new FgChoice("auto", 2, "balanced"), fg.FrameGen, "choice");
+            T.Equal(new FgChoice("x2", 2, "balanced"), fg.FrameGen, "choice");
             Contains(fg.Reason, "'균형' 품질", "quality named");
-            T.Check(!fg.Reason.Contains("2배로 도는데"), "2x is the multiplier itself: no note");
         });
 
-        T.Test("fg: 144 Hz, slow GPU -> low fits at 4x (158 ms) but not at 2x (201.6 ms) -> off, the 2x cost named", () =>
+        T.Test("fg: 144 Hz, slow GPU -> low fits at 4x (158 ms): 4x fixed on low (the engine never drops to 2x by itself)", () =>
         {
             var fg = Get(Rec(Specs(hz: 144), Bench(Slow())), "fg");
-            T.Equal("off", fg.FrameGen?.Mode, "off");
-            T.Check(!fg.Applicable, "already off");
-            Contains(fg.Reason, "가장 가벼운 '저사양' 품질도 144 Hz를 2배로 채울 때 GPU 시간의 20.2%를 써요", "the 2x cost");
-            Contains(fg.Reason, "분석 2.00 ms, 생성 0.80 ms", "measured ms");
+            T.Equal(new FgChoice("x4", 4, "low"), fg.FrameGen, "choice");
+            Contains(fg.Reason, "분석 2.00 ms, 만든 프레임마다 생성 0.80 ms", "measured ms");
         });
 
         T.Test("fg: 240 Hz, slow GPU -> nothing fits, off with the measured cost", () =>
@@ -183,7 +181,7 @@ internal static class AdvisorTests
         T.Test("fg: integrated graphics only, light enough -> recommended, and says so", () =>
         {
             var fg = Get(Rec(Specs(hz: 60, w: 1920, h: 1080, gpus: new[] { Uhd }), Bench(Fast(1920, 1080))), "fg");
-            T.Equal("auto", fg.FrameGen?.Mode, "auto");
+            T.Equal("x2", fg.FrameGen?.Mode, "2x at 60 Hz");
             Contains(fg.Reason, "내장 GPU만 있어서", "integrated only");
         });
 
@@ -192,7 +190,7 @@ internal static class AdvisorTests
 
         T.Test("fg: the same choice already set -> not applicable", () =>
         {
-            var now = new PcNow(Array.Empty<string>(), new FgChoice("auto", 4, "quality"));
+            var now = new PcNow(Array.Empty<string>(), new FgChoice("x4", 4, "quality"));
             var fg = Get(Rec(Specs(hz: 144), Bench(), now), "fg");
             T.Check(!fg.Applicable && !fg.SelectedByDefault, "nothing to change");
             T.Equal(fg.Current, fg.Proposed, "current = proposed");
@@ -220,14 +218,14 @@ internal static class AdvisorTests
         T.Test("fg: only some qualities measured -> the best of those", () =>
         {
             var bench = Bench(new[] { new FgBench("performance", 2560, 1440, 0.6, 0.2), new FgBench("low", 2560, 1440, 0.4, 0.15) });
-            T.Equal(new FgChoice("auto", 4, "performance"), Get(Rec(Specs(), bench), "fg").FrameGen, "choice");
+            T.Equal(new FgChoice("x4", 4, "performance"), Get(Rec(Specs(), bench), "fg").FrameGen, "choice");
         });
 
         T.Test("fg: the run at the display's resolution is preferred", () =>
         {
             var bench = Bench(Heavy(3840, 2160).Concat(Fast()).ToArray());
             var fg = Get(Rec(Specs(hz: 144), bench), "fg");
-            T.Equal("auto", fg.FrameGen?.Mode, "the 1440p runs used");
+            T.Equal("x4", fg.FrameGen?.Mode, "the 1440p runs used");
             Contains(fg.Reason, "2560×1440", "resolution");
         });
     }
@@ -427,7 +425,7 @@ internal static class AdvisorTests
             T.Equal("60 Hz", t.Current, "current");
             T.Equal("144 Hz", t.Proposed, "proposed");
             Contains(t.Reason, "144 Hz까지", "max");
-            T.Equal(new FgChoice("auto", 2, "quality"), Get(r, "fg").FrameGen, "frame generation follows the refresh set now");
+            T.Equal(new FgChoice("x2", 2, "quality"), Get(r, "fg").FrameGen, "frame generation follows the refresh set now");
         });
 
         T.Test("tip: 59 against 60 Hz is no tip, nor a screen at its best", () =>

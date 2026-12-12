@@ -7,6 +7,7 @@
 //   node test_deposit.mjs
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync } from "node:crypto";
+import { SELLER_SET } from "./fake_seller.mjs";
 import worker from "./src/index.js";
 import { fakeStats } from "./fake_stats.mjs";
 import { DEFAULT_FAQ, DEPOSIT_GUIDE, LIMITS } from "./src/support.js";
@@ -14,6 +15,7 @@ import { HELP_HTML } from "./src/help_page.js";
 import { purchaseLines } from "./src/purchase_note.js";
 
 const kv = new Map(), md = new Map(), ttl = new Map();
+kv.set("config:support", SELLER_SET);   // without the seller's details nothing is for sale
 const st = fakeStats();
 const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
 const TOKEN = "T".repeat(32);

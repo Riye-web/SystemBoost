@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Console tests for the licence agreement's versions and consent record (Services/TermsRules.cs): no NuGet, no
+       Avalonia, no network. Run with "dotnet run (project app/SystemBoost.Terms.Tests, configuration Release)": prints
+       "N passed, M failed", exit 1 on a failure. Also checks the repository's terms.json, eula.txt and Eula.cs. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- the app's own file, compiled here as it is -->
+    <Compile Include="..\SystemBoost.App\Services\TermsRules.cs" Link="App\TermsRules.cs" />
+  </ItemGroup>
+</Project>

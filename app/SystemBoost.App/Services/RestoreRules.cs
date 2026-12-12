@@ -14,6 +14,12 @@ public static class RestoreRules
     public static bool StillOurs(string setTo, string? current) =>
         setTo.Length == 0 || string.Equals(setTo, current, StringComparison.OrdinalIgnoreCase);
 
+    /// The per-game records (start priority, NVIDIA profile) of games protection mode blocks such settings for now:
+    /// made before the game was on the list, or before protection mode. blocked: the reason for a program path or name.
+    public static List<BoostBackup> BlockedPerGame(IEnumerable<BoostBackup> backups, IReadOnlyList<string> games, Func<string, string?> blocked) =>
+        backups.Where(b => b.Kind is "ifeo" or "nv" && b.Target.Length > 0 &&
+                           blocked(games.FirstOrDefault(g => string.Equals(g[(g.LastIndexOf('\\') + 1)..], b.Target, StringComparison.OrdinalIgnoreCase)) ?? b.Target) != null).ToList();
+
     // ------------------------------------------------------------ per-app graphics preference
     // HKCU\Software\Microsoft\DirectX\UserGpuPreferences\<program path> holds several settings in one string,
     // for example "SwapEffectUpgradeEnable=1;GpuPreference=1;". Only the GpuPreference part is ever changed.

@@ -1,0 +1,13 @@
+{
+  "serial": 1,
+  "compat": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAECLF79KBdAxna3HXkn0gLuscbjslkvblWsNqwY76tybaA/rgzBYv9xD9j8Ubl2RyMqss0J9c6vjKjPh9j2QZ3UQ==",
+  "flags": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEITDCFrz4z98PD+ZwEyJ8L7GZ/Qbxd/uIFI4+1/pmQ+YwtSyrlcb/jWQh/ERZ18ap9UOofsN1jRDLevn+b192gw==",
+  "update": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE3gAlhZBwVNB3xdq0h+S8568gOTKq8Fju2W41zLu8jZP6KF/4Wf5FNIpLI6zaLwLCplc65l6NtgyweuuPf2Gm0w==",
+  "next": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEkWYY0mOAkKHwx6DCctsO23IHwIJH2xe1g//SxDyw18HpEBJY2fPqk5DWlAvVvU+IS0DT/V+7+fe9kqSlOKl4Jg==",
+  "chain": [
+    {
+      "key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEkWYY0mOAkKHwx6DCctsO23IHwIJH2xe1g//SxDyw18HpEBJY2fPqk5DWlAvVvU+IS0DT/V+7+fe9kqSlOKl4Jg==",
+      "sig": "dbHGjLp5HkNfrP4AY9-UE1RWj-44T_-fQBmCJ-6LAemiEVb1K4ERfWt20Ex8AVoAvBp8YaHtKid4Y8OlOMYuRg"
+    }
+  ]
+}

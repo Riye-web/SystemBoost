@@ -29,13 +29,17 @@ public:
     UINT CapW() const { return capW_; }
     UINT CapH() const { return capH_; }
 
-    // Copy a captured frame (region `box` of src, BGRA8) and analyse the new pair.
-    void PushFrame(ID3D11Texture2D* src, const D3D11_BOX& box);
+    // Copy a captured frame (region `box` of src, BGRA8) and analyse the new pair. analyse = false: the frame is
+    // only passed on (PassThrough), and the pair it leaves cannot be interpolated: ResetHistory before Generate.
+    void PushFrame(ID3D11Texture2D* src, const D3D11_BOX& box, bool analyse = true);
     bool HasPair() const { return frames_ >= 2; }
 
     // Render the frame at t (0..1) between the last two frames.
     // Returns the output texture (R8G8B8A8, outW x outH).
     ID3D11Texture2D* Generate(float t);
+    // The newest frame itself, upscaled: the same picture as Generate(1) without the analysis and the interpolation.
+    // Only with Resize for upscaling.
+    ID3D11Texture2D* PassThrough();
 
     // GPU work in flight. A GPU kept busy by the game runs this process's work late; more work queued
     // behind it reaches the screen later still, and Present ends up waiting for all of it (200 to 400 ms
@@ -68,6 +72,7 @@ private:
              std::initializer_list<ID3D11UnorderedAccessView*> uavs, UINT gx, UINT gy);
     FgConstants Base() const;
     void BuildPyramid(int slot);
+    void Upscale(ID3D11ShaderResourceView* src);
     void Motion(int from, int to, std::vector<Tex>& tmp, std::vector<Tex>& out,
                 const Tex* temporal, bool stats);
 

@@ -13,54 +13,120 @@ using System.Reflection;
 namespace SystemBoost.App.Pages;
 
 // ---------------------------------------------------------------- dashboard
+// An overview made only of what this PC reports now: the system and SystemBoost's own state, the protection list,
+// the newest saved measurement (or an empty state), quick ways to the main pages, and the existing tiles.
+// Nothing here is an example or a made-up number; what is not known says so.
 public sealed class DashboardPage : UserControl
 {
     public DashboardPage(FrameGenViewModel fg, IBoostBackend backend, Action<string> go)
     {
-        var root = new StackPanel();
-        root.Children.Add(Ui.Header("대시보드", $"{Platform.Name} · SystemBoost {Updater.CurrentVersion.Split('+')[0]}"));
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,20,*,20,*") };
+        var root = new StackPanel { Spacing = 16 };   // cards apart, as on the 프레임 생성 page
+        root.Children.Add(Ui.Header("대시보드", "이 PC에서 지금 읽은 상태와 이 PC에 저장된 기록만 보여 줘요."));
+        bool win = OperatingSystem.IsWindows() && backend is WindowsBoostBackend;
 
-        Border Tile(string title, string body, string button, string target, int col)
+        // ---- row 1: system status · protection · newest measurement
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,20,*,20,*") };
+        void Put(Control c, int col) { var card = Ui.Card(c); Grid.SetColumn(card, col); grid.Children.Add(card); }
+
+        var sys = new StackPanel { Spacing = 8 };
+        sys.Children.Add(Ui.Text("시스템 상태", "h2"));
+        sys.Children.Add(Line("운영체제", Platform.Name));
+        sys.Children.Add(Line("SystemBoost", Updater.CurrentVersion.Split('+')[0]));
+        sys.Children.Add(Line("프레임 생성 엔진", Platform.EngineAvailable ? "설치됨" : "없음 (앱을 다시 설치해 주세요)"));
+        if (OperatingSystem.IsWindows() && backend is WindowsBoostBackend) sys.Children.Add(new HelperStatusView());
+        if (OperatingSystem.IsWindows() && backend is WindowsBoostBackend wb)
         {
-            var p = new StackPanel { Spacing = 10 };
-            p.Children.Add(Ui.Text(title, "h2"));
-            p.Children.Add(Ui.Text(body, "sub", wrap: true));
-            var b = Ui.Button(button, "primary");
-            b.HorizontalAlignment = HorizontalAlignment.Left;
-            b.Click += (_, _) => go(target);
-            p.Children.Add(b);
-            var c = Ui.Card(p);
-            Grid.SetColumn(c, col);
-            return c;
+            var changed = Line("SystemBoost가 바꾼 설정", "");
+            sys.Children.Add(changed);
+            void Count()
+            {
+                var n = wb.ChangedItems().Count;
+                ((TextBlock)changed.Children[1]).Text = n == 0 ? "없음" : $"{n}개 · '백업 · 되돌리기'에서 되돌려요";
+            }
+            Count();
+            wb.Changed += () => Dispatcher.UIThread.Post(Count);
         }
-        grid.Children.Add(Tile("프레임 생성", "게임이 지원하지 않아도 중간 프레임을 만들고, 낮은 해상도 창을 화면 크기로 키워요.", "열기", "fg", 0));
-        if (Platform.IsWindows)
+        Put(sys, 0);
+
+        var prot = new StackPanel { Spacing = 8 };
+        prot.Children.Add(Ui.Text("게임 호환성 보호", "h2"));
+        var summary = Services.GameCompat.CompatOverview.Of(Services.GameCompat.GameCompatGuard.Db);
+        prot.Children.Add(Ui.Text(summary.Line(), "label", wrap: true));
+        prot.Children.Add(Ui.Text("프레임 생성과 업스케일을 켜기 전과 켜진 동안 게임과 안티치트를 확인해요. 보호 모드는 설정으로 끌 수 없어요. " +
+                                  "목록에 없는 게임이라도 안티치트가 없다는 뜻은 아니에요.", "muted", wrap: true));
+        prot.Children.Add(QuickButton("호환성 검사 열기", "compat", go, "ghost"));
+        Put(prot, 2);
+
+        var meas = new StackPanel { Spacing = 8 };
+        meas.Children.Add(Ui.Text("최근 측정", "h2"));
+        var measBody = new StackPanel { Spacing = 6 };
+        meas.Children.Add(measBody);
+        void FillMeasure()
         {
-            grid.Children.Add(Tile("게임 부스트", backend.Connected
-                ? "선택한 프로필의 최적화를 한 번에 적용하고, 게임이 끝나면 되돌려요."
-                : "준비 중이에요. 열리면 여기서 바로 적용할 수 있어요.", "열기", "boost", 2));
-            grid.Children.Add(Tile("벤치마크", "적용 전/후를 같은 장면에서 측정해서 효과가 있는 것만 남기세요.", "기록 보기", "bench", 4));
+            measBody.Children.Clear();
+            Services.Measure.MeasureSessionInfo? last = null;
+            if (OperatingSystem.IsWindows())
+            {
+                try { last = Services.Measure.MeasureOverview.Latest(Services.Measure.MeasureFiles.LoadAll(Services.Measure.MeasureRunner.Root)); }
+                catch (Exception) { last = null; }
+            }
+            if (last != null)
+            {
+                measBody.Children.Add(Ui.Text(Services.Measure.MeasureOverview.Title(last), "label", wrap: true));
+                measBody.Children.Add(Ui.Text(Services.Measure.MeasureOverview.Numbers(last), "muted", wrap: true));
+                measBody.Children.Add(Ui.Text(Services.Measure.MeasureOverview.Scope, "muted", wrap: true));
+                if (OperatingSystem.IsWindows()) measBody.Children.Add(QuickButton("측정 기록 보기", "measure", go, "ghost"));
+                return;
+            }
+            if (FrameGenViewModel.Sessions.FirstOrDefault() is { } s)
+            {
+                measBody.Children.Add(Ui.Text("'실제 게임 측정' 기록은 아직 없어요. 마지막 프레임 생성 세션의 평균이에요:", "muted", wrap: true));
+                measBody.Children.Add(Ui.Text(s.ToString(), "label", wrap: true));
+                measBody.Children.Add(QuickButton("세션 기록 보기", "bench", go, "ghost"));
+                return;
+            }
+            measBody.Children.Add(Ui.Text("아직 잰 기록이 없어요. '실제 게임 측정'에서 같은 게임 창을 프레임 생성 없이 한 번, 켜고 한 번 재면 여기에 보여요. 기록은 이 PC에만 저장돼요.", "muted", wrap: true));
+            if (OperatingSystem.IsWindows()) measBody.Children.Add(QuickButton("실제 게임 측정 열기", "measure", go, "primary"));
         }
-        else
-        {
-            grid.Children.Add(Tile("게임 부스트", "저전력 모드 끄기, 백업·색인 멈추기, 무거운 앱 정리, 발열·메모리 상태를 한 화면에서 봐요.", "열기", "boost", 2));
-            var mac = new StackPanel { Spacing = 8 };
-            mac.Children.Add(Ui.Text("윈도우 게임 (macOS)", "h2"));
-            mac.Children.Add(Ui.Text("윈도우용 게임을 Wine으로 실행하고 프레임 생성을 걸 수 있어요. 안티치트 온라인 게임은 대부분 안 돼요.", "sub", wrap: true));
-            var wb = Ui.Button("윈도우 게임 열기", "primary");
-            wb.HorizontalAlignment = HorizontalAlignment.Left;
-            wb.Click += (_, _) => go("wine");
-            mac.Children.Add(wb);
-            var c = Ui.Card(mac);
-            Grid.SetColumn(c, 4);
-            grid.Children.Add(c);
-        }
+        FillMeasure();
+        AttachedToVisualTree += (_, _) => FillMeasure();   // the page is kept: look again each time it is shown
+        Put(meas, 4);
         root.Children.Add(grid);
+
+        // ---- row 2: quick actions (only pages this PC has)
+        var quick = new StackPanel { Spacing = 10 };
+        quick.Children.Add(Ui.Text("빠른 실행", "h2"));
+        var buttons = new WrapPanel { Orientation = Orientation.Horizontal };
+        void Add(string text, string key) { var b = QuickButton(text, key, go, "ghost"); b.Margin = new Thickness(0, 0, 10, 6); buttons.Children.Add(b); }
+        Add("프레임 생성", "fg");
+        if (OperatingSystem.IsWindows()) Add("실제 게임 측정", "measure");
+        if (win) Add("맞춤 추천", "pccheck");
+        if (Platform.IsMac) Add("윈도우 게임", "wine");
+        Add("백업 · 되돌리기", "backup");
+        quick.Children.Add(buttons);
+        root.Children.Add(Ui.Card(quick));
+
+        // ---- the existing tiles
         if (OperatingSystem.IsWindows() && backend is WindowsBoostBackend) root.Children.Add(Ui.Card(PcCheckPage.Tile(go)));
-        if (OperatingSystem.IsWindows() && backend is WindowsBoostBackend win) root.Children.Add(Ui.Card(GpuCards.Tile(win, go)));
+        if (OperatingSystem.IsWindows() && backend is WindowsBoostBackend gpu) root.Children.Add(Ui.Card(GpuCards.Tile(gpu, go)));
         if (OperatingSystem.IsWindows()) root.Children.Add(Ui.Card(FpsOverlay.Card()));
         Content = new ScrollViewer { Content = root };
+    }
+
+    private static StackPanel Line(string label, string value)
+    {
+        var p = new StackPanel { Spacing = 0 };
+        p.Children.Add(Ui.Text(label, "muted"));
+        p.Children.Add(Ui.Text(value, "label", wrap: true));
+        return p;
+    }
+
+    private static Button QuickButton(string text, string key, Action<string> go, string cls)
+    {
+        var b = Ui.Button(text, cls);
+        b.HorizontalAlignment = HorizontalAlignment.Left;
+        b.Click += (_, _) => go(key);
+        return b;
     }
 }
 
@@ -69,7 +135,7 @@ public sealed class BoostPage : UserControl
 {
     public BoostPage(BoostCategory category, string title, IBoostBackend backend, BoostCategory? extra = null)
     {
-        var root = new StackPanel();
+        var root = new StackPanel { Spacing = 16 };   // cards apart, as on the 프레임 생성 page
         root.Children.Add(Ui.Header(title, backend.Connected
             ? "모든 변경은 적용 전에 자동으로 백업되고, '백업 · 되돌리기'에서 한 번에 원래대로 돌릴 수 있어요."
             : "'준비 중' 항목은 아직 켤 수 없고, 시스템을 바꾸지 않아요."));
@@ -182,9 +248,16 @@ public sealed class BenchmarkPage : UserControl
         var list = new ListBox { ItemsSource = FrameGenViewModel.Sessions, Background = Avalonia.Media.Brushes.Transparent };
         var tip = Ui.Text("같은 게임, 같은 장면에서 끄기 / 2배 / 자동을 차례로 돌려 비교하세요. 게임 FPS 제한을 걸면 비교가 정확해져요.", "muted", wrap: true);
         tip.Margin = new Thickness(0, 0, 0, 12);
+        // nothing recorded yet: say so instead of an empty box
+        var empty = Ui.Text("아직 기록이 없어요. 프레임 생성을 켰다가 끄면 그 세션의 평균이 여기에 남아요.", "muted", wrap: true);
+        void Empty() => empty.IsVisible = FrameGenViewModel.Sessions.Count == 0;
+        Empty();
+        FrameGenViewModel.Sessions.CollectionChanged += (_, _) => Dispatcher.UIThread.Post(Empty);
         var p = new DockPanel();
         DockPanel.SetDock(tip, Dock.Top);
+        DockPanel.SetDock(empty, Dock.Top);
         p.Children.Add(tip);
+        p.Children.Add(empty);
         p.Children.Add(list);
         root.Children.Add(Ui.Card(p));
         Content = root;
@@ -245,8 +318,8 @@ public sealed class SettingsPage : UserControl
         list.Children.Add(Ui.Row("버전", "", Ui.Text(Updater.CurrentVersion, "label"), first: true));
         list.Children.Add(Ui.Row("운영체제", "", Ui.Text(Platform.Name, "label")));
         list.Children.Add(Ui.Row("프레임 생성 엔진", Platform.EnginePath, Ui.Text(Platform.EngineAvailable ? "설치됨" : "없음", "label")));
-        if (Platform.IsWindows)
-            list.Children.Add(Ui.Row("부스트 기능", "RAM·GPU·CPU·시스템 최적화", Ui.Text(backend.Connected ? "연결됨" : "준비 중", "label")));
+        if (OperatingSystem.IsWindows() && backend is WindowsBoostBackend)
+            list.Children.Add(Ui.Row("부스트 기능", "RAM·GPU·CPU·시스템 최적화 (sb_helper.exe)", new HelperStatusView()));
         bool portable = Platform.Portable;
         list.Children.Add(Ui.Row("설치 형태", portable ? "설정과 기록을 이 폴더에 저장해요" : "설정과 기록을 사용자 폴더에 저장해요",
                                  Ui.Text(portable ? "포터블" : "설치판", "label")));
@@ -268,10 +341,10 @@ public sealed class SettingsPage : UserControl
         add.HorizontalAlignment = remove.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left;
         void Refresh(string? error = null)
         {
-            var exists = DesktopShortcut.Exists;
-            add.IsVisible = !exists;
-            remove.IsVisible = exists;
-            status.Text = error ?? (exists ? "바탕화면에 SystemBoost 바로 가기가 있어요." : "바탕화면에 바로 가기가 없어요.");
+            bool ours = DesktopShortcut.Ours, other = !ours && DesktopShortcut.Exists;
+            add.IsVisible = !ours && !other;
+            remove.IsVisible = ours;
+            status.Text = error ?? (ours ? "바탕화면에 이 앱의 바로 가기가 있어요." : other ? DesktopShortcut.OtherCopy : "바탕화면에 바로 가기가 없어요.");
         }
         add.Click += (_, _) => Refresh(DesktopShortcut.Create());
         remove.Click += (_, _) => Refresh(DesktopShortcut.Remove());
@@ -290,6 +363,10 @@ public sealed class SettingsPage : UserControl
         var on = new CheckBox { Content = "사용 통계 보내기", IsChecked = Telemetry.Enabled };
         on.IsCheckedChanged += (_, _) => Telemetry.Enabled = on.IsChecked == true;
         p.Children.Add(on);
+        bool lists = Services.GameCompat.CompatSync.CanVerify(Services.GameCompat.CompatKey.PublicKeySpki), flags = !string.IsNullOrWhiteSpace(Services.Update.FlagsKey.PublicKeySpki);
+        if (lists || flags)   // what every copy asks the server for, statistics or not
+            p.Children.Add(Ui.Text($"사용 통계와 별개로, 앱은 켤 때와 하루에 한 번쯤 판매자 서버에서 {(lists && flags ? "게임 호환성 목록과 기능 스위치(문제가 생긴 기능을 끄는 파일)" : lists ? "게임 호환성 목록" : "기능 스위치(문제가 생긴 기능을 끄는 파일)")}를 받아요. " +
+                                   "이때 IP 주소와 앱 버전이 서버(Cloudflare)에 보여요. 키, 게임 이름, PC 사양은 보내지 않아요.", "muted", wrap: true));
         p.Children.Add(Ui.Text("앱이 켜져 있는 동안 무작위 설치 번호, 앱 버전, 운영체제, 플랜, 프레임 생성 배수, 원클릭 게임 부스트 사용 여부를 판매자 서버로 보내요. " +
                                "서버는 접속한 국가를 함께 기록하고 IP 주소는 저장하지 않아요. 키, 메일, 게임 이름, 하드웨어 정보는 보내지 않아요. 처음에는 꺼져 있고, 끄면 이 PC의 설치 번호도 지워요.", "muted", wrap: true));
         return p;
@@ -304,7 +381,7 @@ public sealed class SettingsPage : UserControl
         p.Children.Add(Ui.Text("SystemBoost에는 오픈소스 구성 요소가 들어 있어요. 각 구성 요소의 저작권은 해당 권리자에게 있고, 각자의 라이선스를 따라요.", "muted", wrap: true));
         p.Children.Add(Ui.Text(
             "Avalonia (MIT) · ANGLE (BSD-3-Clause) · SkiaSharp, HarfBuzzSharp (MIT) · MicroCom.Runtime (MIT) · " +
-            "NuGet.Versioning (Apache-2.0) · Tmds.DBus.Protocol (MIT) · Velopack (MIT) · .NET 8 (MIT) · NVAPI (MIT) · " +
+            "NuGet.Versioning (Apache-2.0) · Tmds.DBus.Protocol (MIT) · Velopack (MIT) · .NET 10 (MIT) · NVAPI (MIT) · " +
             "C++/WinRT (MIT) · Microsoft C/C++ runtime · " +
             "Velopack Rust crates (MIT, Apache-2.0, ISC, BSD-3-Clause, Zlib, Unicode-3.0, CDLA-Permissive-2.0) · " +
             "QR Code generator, Project Nayuki (MIT) · Roboto Light font in Avalonia (Apache-2.0)", "muted", wrap: true));
@@ -372,13 +449,18 @@ public sealed class SettingsPage : UserControl
         p.Children.Add(status);
         p.Children.Add(row);
         p.Children.Add(notes);
+        p.Children.Add(ChannelPanel());
+        var rollback = RollbackPanel();
+        p.Children.Add(rollback.panel);
         void Refresh()
         {
+            rollback.refresh();
             status.Text = Updater.State switch
             {
                 UpdateState.Checking => "새 버전을 확인하는 중…",
                 UpdateState.UpToDate => $"최신 버전이에요 ({Updater.CurrentVersion}) · {Updater.LastCheck:HH:mm} 확인",
                 UpdateState.Downloading => $"새 버전 {Updater.NewVersion} 받는 중… {Updater.Progress}%",
+                UpdateState.Ready when Updater.NewIsDowngrade => $"{Updater.NewVersion}(으)로 바꿀 준비가 됐어요. 다시 시작하거나 앱을 끌 때 적용돼요.",
                 UpdateState.Ready => $"새 버전 {Updater.NewVersion}이 준비됐어요. 다시 시작하거나 앱을 끌 때 적용돼요.",
                 UpdateState.Failed => Updater.Error ?? "업데이트를 확인하지 못했어요",
                 _ => $"현재 버전 {Updater.CurrentVersion}",
@@ -389,7 +471,95 @@ public sealed class SettingsPage : UserControl
             notes.IsVisible = notes.Text.Length > 0;
         }
         Updater.Changed += Refresh;
+        Services.Update.RemoteSwitches.Changed += () => Avalonia.Threading.Dispatcher.UIThread.Post(Refresh);
         Refresh();
         return p;
+    }
+
+    // 업데이트 채널: 안정판 (default, what every earlier version read), 베타, 개발판 (Services/Update/Pure/UpdateChannels.cs)
+    private static Control ChannelPanel()
+    {
+        var p = new StackPanel { Spacing = 6, Margin = new Thickness(0, 6, 0, 0) };
+        var chans = new[] { Services.Update.UpdateChannel.Stable, Services.Update.UpdateChannel.Beta, Services.Update.UpdateChannel.Dev };
+        var box = new ComboBox { ItemsSource = chans.Select(c => Services.Update.UpdateChannels.Label(c) + (c == Services.Update.UpdateChannel.Stable ? " (기본)" : "")).ToArray(), Width = 160 };
+        box.SelectedIndex = Array.IndexOf(chans, Updater.Channel);
+        var explain = Ui.Text("", "muted", wrap: true);
+        var now = Ui.Button("지금 되돌리기", "ghost");
+        p.Children.Add(Ui.Row("업데이트 채널", "베타와 개발판은 안정판보다 먼저 나오는 시험판이에요", box, first: true));
+        p.Children.Add(explain);
+        p.Children.Add(now);
+        void Show()
+        {
+            var to = chans[Math.Max(0, box.SelectedIndex)];
+            var plan = Services.Update.UpdateChannels.PlanSwitch(Updater.CurrentVersion, to);
+            explain.Text = plan.Explain;
+            now.IsVisible = plan.CanDowngradeNow;
+        }
+        box.SelectionChanged += (_, _) =>
+        {
+            if (box.SelectedIndex < 0) return;
+            Updater.SetChannel(chans[box.SelectedIndex], downgradeNow: false);
+            Show();
+        };
+        now.Click += async (_, _) =>
+        {
+            Updater.SetChannel(chans[Math.Max(0, box.SelectedIndex)], downgradeNow: true);
+            now.IsVisible = false;
+            explain.Text = "그 채널의 최신 버전을 받는 중이에요. 준비되면 위에 알려 드려요.";
+            await Updater.CheckAndDownloadAsync(userAsked: true);
+        };
+        Show();
+        return p;
+    }
+
+    // 이전 버전으로 되돌리기: the version kept before the last update, a version the seller switched off (remote switch
+    // with rollbackTo), or the one that ran before. Settings and records stay.
+    private static (Control panel, Action refresh) RollbackPanel()
+    {
+        var p = new StackPanel { Spacing = 6, Margin = new Thickness(0, 6, 0, 0) };
+        var info = Ui.Text("", "muted", wrap: true);
+        var go = Ui.Button("", "ghost");
+        var confirm = Ui.Button("되돌리고 다시 시작", "primary");
+        var skip = Ui.Button("건너뛴 버전 다시 받기", "ghost");
+        confirm.IsVisible = false;
+        var row = new WrapPanel { Orientation = Avalonia.Layout.Orientation.Horizontal };
+        foreach (var b in new[] { go, confirm, skip }) { b.Margin = new Thickness(0, 0, 10, 6); row.Children.Add(b); }
+        p.Children.Add(info);
+        p.Children.Add(row);
+        string? target = null;
+        void Refresh()
+        {
+            target = Updater.RollbackTarget();
+            var view = Services.Update.RemoteSwitches.View;
+            var lines = new List<string>();
+            if (view.AppBlocked != null) lines.Add("판매자 안내: " + view.AppBlocked);
+            foreach (var (f, m) in view.Off)
+                if (f != Services.Update.RemoteFeature.App) lines.Add($"{Services.Update.RemoteFeature.Label(f)} 꺼짐: {m}");
+            var prefs = Updater.Prefs;
+            if (prefs.SkipVersion != null) lines.Add($"{prefs.SkipVersion}(으)로는 자동으로 다시 업데이트하지 않아요" + (prefs.SkipReason is { } r ? $" ({r})" : "") + ".");
+            if (target != null) lines.Add($"문제가 있으면 이전 버전 {target}(으)로 되돌릴 수 있어요. 설정과 기록은 그대로 남아요. " + Updater.RollbackEffect(target));
+            info.Text = string.Join("\n", lines);
+            info.IsVisible = lines.Count > 0;
+            go.Content = target == null ? "" : $"{target}(으)로 되돌리기";
+            go.IsVisible = target != null && Updater.Supported;
+            skip.IsVisible = prefs.SkipVersion != null;
+        }
+        go.Click += (_, _) => { confirm.IsVisible = true; };
+        confirm.Click += async (_, _) =>
+        {
+            if (target == null) return;
+            confirm.IsEnabled = go.IsEnabled = false;
+            info.Text = $"{target}을(를) 준비하는 중이에요…";
+            if (Avalonia.Application.Current?.ApplicationLifetime is Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime d
+                && d.MainWindow is MainWindow w)
+            {
+                var err = await Updater.RollbackAsync(target, "설정에서 되돌리기", pct => Avalonia.Threading.Dispatcher.UIThread.Post(() => info.Text = $"{target} 받는 중… {pct}%"),
+                                                      beforeRestart: () => w.Shutdown(applyUpdateOnExit: false));
+                if (err != null) { info.Text = err; confirm.IsEnabled = go.IsEnabled = true; }
+            }
+        };
+        skip.Click += (_, _) => { Updater.ClearSkip(); Refresh(); };
+        Refresh();
+        return (p, Refresh);
     }
 }

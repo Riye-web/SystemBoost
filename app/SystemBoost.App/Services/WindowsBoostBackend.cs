@@ -114,7 +114,43 @@ public sealed partial class WindowsBoostBackend : IBoostBackend, IGameLimiter, I
     private DateTime _netNotified = DateTime.MinValue;
     private Dictionary<int, long>? _netByProcess;
 
-    public WindowsBoostBackend() { BoostHelper.Deferred += OnDeferred; }
+    public WindowsBoostBackend()
+    {
+        BoostHelper.Deferred += OnDeferred;
+        GameCompat.GameCompatGuard.DbChanged += OnCompatList;
+    }
+
+    // ------------------------------------------------------------ per-game settings of a game that is blocked now
+    private volatile bool _blockedDue = true;   // looked at once after the start and after every new list
+    private bool _blockedTold;
+    private void OnCompatList() => _blockedDue = true;
+
+    /// A start priority or NVIDIA profile set for a game before protection mode blocked it goes back. No prompt for it:
+    /// without the administrator helper the user is told once, and it goes back when the helper runs.
+    private async Task PutBackBlockedAsync()
+    {
+        if (!_blockedDue || (_blockedTold && !_helper.Running)) return;
+        var mine = RestoreRules.BlockedPerGame(_s.Backups, _s.Games, GameCompat.GameCompatGuard.PerGameStandingBlock);
+        if (mine.Count == 0) { _blockedDue = _blockedTold = false; return; }
+        var names = string.Join(", ", mine.Select(b => b.Target).Distinct(StringComparer.OrdinalIgnoreCase));
+        string line;
+        if (!_helper.Running)
+        {
+            _blockedTold = true;
+            line = $"보호 모드가 막는 게임({names})에 예전에 바꾼 게임별 설정이 남아 있어요. '백업 · 되돌리기'에서 되돌리거나, 관리자 권한이 필요한 기능을 켜면 자동으로 되돌려요";
+        }
+        else
+        {
+            _blockedDue = _blockedTold = false;
+            var failed = await RestoreAsync(mine);
+            Save();
+            line = failed == null ? $"보호 모드가 막는 게임({names})의 게임별 설정(시작 우선순위·드라이버 프로필)을 원래대로 돌렸어요"
+                                  : $"보호 모드가 막는 게임({names})의 게임별 설정을 되돌리지 못했어요: {failed}";
+        }
+        Log(line);
+        Notice?.Invoke(line);
+        Publish();
+    }
 
     // An administrator prompt waited because a game was in front: one line in 최근 동작, not one every tick.
     private DateTime _deferredLogged = DateTime.MinValue;
@@ -150,6 +186,7 @@ public sealed partial class WindowsBoostBackend : IBoostBackend, IGameLimiter, I
     private void Publish()
     {
         ResourceManagers.Games = _s.Games.Select(Path.GetFileNameWithoutExtension).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+        ResourceManagers.GamePaths = _s.Games.Where(Path.IsPathRooted).ToList();
         ResourceManagers.GameFolders = _s.Games.Select(GameFolder).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         Changed?.Invoke();
     }
@@ -272,6 +309,7 @@ public sealed partial class WindowsBoostBackend : IBoostBackend, IGameLimiter, I
         foreach (var b in _s.Backups.Where(b => b.Kind == "ifeo" && b.SetTo != above).ToList())
         {
             if (b.Existed && b.Value == high) continue;   // the user had it so before
+            if (GameCompat.GameCompatGuard.PerGameStandingBlock(GamePath(b.Target)) != null) continue;   // goes back instead (PutBackBlockedAsync)
             if (ReadMachineDword(Ifeo + b.Target + @"\PerfOptions", "CpuPriorityClass") != HighPriorityClass) continue;
             if (await HelperError("ifeo.set", b.Target, above) != null) continue;
             b.SetTo = above;
@@ -298,6 +336,7 @@ public sealed partial class WindowsBoostBackend : IBoostBackend, IGameLimiter, I
     public void Dispose()
     {
         BoostHelper.Deferred -= OnDeferred;
+        GameCompat.GameCompatGuard.DbChanged -= OnCompatList;
         _stop.Cancel();
         try
         {
@@ -784,9 +823,12 @@ public sealed partial class WindowsBoostBackend : IBoostBackend, IGameLimiter, I
         var e = await _helper.EnsureAsync();
         if (e != null) return e;
         var report = new List<string>();
+        bool any = false;
         foreach (var game in _s.Games)
         {
             var exe = Path.GetFileName(game);
+            // IFEO is a setting of the game's own program: protection mode decides it per game (PerGameSettings)
+            if (GameCompat.GameCompatGuard.PerGameBlock(game) is { } blocked) { report.Add($"{exe}: 바꾸지 않았어요. {blocked.TrimEnd('.')}"); continue; }
             var key = Ifeo + exe + @"\PerfOptions";
             var cur = ReadMachineDword(key, "CpuPriorityClass");
             var above = AboveNormalPriorityClass.ToString(CultureInfo.InvariantCulture);
@@ -797,8 +839,9 @@ public sealed partial class WindowsBoostBackend : IBoostBackend, IGameLimiter, I
             var failed = await HelperError("ifeo.set", exe, above);
             if (failed != null) return "실패했어요: " + failed;
             report.Add($"{exe} {cur?.ToString() ?? "없음"} → {MachineText(key, "CpuPriorityClass")}");
+            any = true;
         }
-        return string.Join(", ", report) + ". 다음 실행부터 '보통 이상' 우선순위로 시작해요";
+        return string.Join(", ", report) + (any ? ". 바꾼 게임은 다음 실행부터 '보통 이상' 우선순위로 시작해요" : "");
     }
 
     // ------------------------------------------------------------ room for frame generation
@@ -882,10 +925,14 @@ public sealed partial class WindowsBoostBackend : IBoostBackend, IGameLimiter, I
         var e = await _helper.EnsureAsync();
         if (e != null) return e;
         int done = 0;
+        var skipped = new List<string>();
+        string? why = null;
         foreach (var game in _s.Games)
         {
             var exe = Path.GetFileName(game);
             if (HasEntry("gpu.driver", "nv", exe)) { done++; continue; }
+            // a driver profile is a setting of the game's own program: decided per game (PerGameSettings)
+            if (GameCompat.GameCompatGuard.PerGameBlock(game) is { } blocked) { skipped.Add(exe); why ??= blocked; continue; }
             var (ok, data) = await _helper.CallAsync("nv.set", exe);
             if (!ok) return data == "no_nvidia" ? "NVIDIA GPU에서만 쓸 수 있어요 (바뀐 것 없음)" : "실패했어요: " + data;
             var parts = data.Split(';');
@@ -893,7 +940,8 @@ public sealed partial class WindowsBoostBackend : IBoostBackend, IGameLimiter, I
             Save();
             done++;
         }
-        return $"게임 {done}개의 전원 관리 모드를 '최대 성능 선호'로 바꿨어요";
+        var kept = skipped.Count > 0 ? $"{string.Join(", ", skipped)}: 보호 모드로 바꾸지 않았어요. {why}" : "";
+        return done == 0 ? kept : $"게임 {done}개의 전원 관리 모드를 '최대 성능 선호'로 바꿨어요" + (kept.Length > 0 ? ". " + kept : "");
     }
 
     private async Task<string> ApplyAdapterPowerAsync()
@@ -973,6 +1021,7 @@ public sealed partial class WindowsBoostBackend : IBoostBackend, IGameLimiter, I
     {
         await Nvidia.WatchTuningAsync();   // WatchGpuAsync, as before
         await Amd.WatchTuningAsync();
+        await PutBackBlockedAsync();
         if (_s.Enabled.Count == 0 && !_s.OneClick && !_gameRunning && !_streaming && _raised.Count == 0) return;
         var names = ProcessNames();
         var game = RunningGames(names);
@@ -997,6 +1046,7 @@ public sealed partial class WindowsBoostBackend : IBoostBackend, IGameLimiter, I
             Save();
             Publish();
         }
+        if (_gameRunning) await Amd.WatchProfileAsync();
         if (_gameRunning) await InGameAsync();
         await BizTickAsync(names);
     }
@@ -1187,8 +1237,10 @@ public sealed partial class WindowsBoostBackend : IBoostBackend, IGameLimiter, I
     public static (int performance, int efficient)? CoreCounts()
     {
         int e = System.Numerics.BitOperations.PopCount(EfficientMask());
-        return e == 0 ? null : (Environment.ProcessorCount - e, e);
+        return e == 0 ? null : (Math.Max(0, (int)GetActiveProcessorCount(0xFFFF) - e), e);   // the PC's, not this process's: Environment.ProcessorCount follows its affinity
     }
+
+    [DllImport("kernel32")] private static extern uint GetActiveProcessorCount(ushort group);   // 0xFFFF: every group
 
     // Processes this put on the E-cores (pid -> start time in UTC ticks) and when this run began moving them.
     // Locked by _gate like everything else here. Kept in the cpu.ecores record too, so a later start finds them.
