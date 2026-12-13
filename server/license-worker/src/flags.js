@@ -19,7 +19,7 @@
 const KEY = "flags:latest";
 const FORMAT = "sb-flags-signed-1", KIND = "sb-feature-flags";
 const MAX = 256_000, MAX_DAYS = 401, DAY = 864e5;
-const FEATURES = ["framegen", "upscaling", "capture.dxgi", "capture.wgc", "measure", "app"];
+const FEATURES = ["framegen", "upscaling", "capture.dxgi", "capture.wgc", "measure", "protected.consent", "app"];
 const VER = /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 
 const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));

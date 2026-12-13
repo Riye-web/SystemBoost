@@ -76,13 +76,16 @@ public static class SignedEnvelope
 public static class RemoteFeature
 {
     public const string FrameGen = "framegen", Upscaling = "upscaling", CaptureDxgi = "capture.dxgi",
-                        CaptureWgc = "capture.wgc", Measure = "measure", App = "app";
-    public static readonly string[] Known = { FrameGen, Upscaling, CaptureDxgi, CaptureWgc, Measure, App };
+                        CaptureWgc = "capture.wgc", Measure = "measure", App = "app",
+                        // the user's consent for a protected game (Services/GameCompat/Pure/CompatConsent.cs): off, every
+                        // consent counts as none and a run it opened stops at the next watch
+                        ProtectedConsent = "protected.consent";
+    public static readonly string[] Known = { FrameGen, Upscaling, CaptureDxgi, CaptureWgc, Measure, App, ProtectedConsent };
 
     public static string Label(string f) => f switch
     {
         FrameGen => "프레임 생성", Upscaling => "업스케일", CaptureDxgi => "DXGI 캡처", CaptureWgc => "WGC 캡처",
-        Measure => "실제 게임 측정", App => "이 버전 전체", _ => f,
+        Measure => "실제 게임 측정", App => "이 버전 전체", ProtectedConsent => "보호 게임 동의 사용", _ => f,
     };
 }
 

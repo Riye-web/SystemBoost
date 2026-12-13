@@ -206,11 +206,18 @@ public sealed class MeasurePage : UserControl
         if (_window.SelectedItem is not GameWindow w) { _status.Text = "게임 창을 먼저 고르세요"; return; }
         // protection mode, before the notice (the engine decides again when it starts, and while it runs)
         var pre = CurrentSettings();
-        var (_, compat) = Services.GameCompat.GameCompatGuard.Check(w,
-            phase == MeasurePhase.FrameGen
-                ? Services.GameCompat.EngineRequest.ForRun(pre.Mode, pre.Upscale, pre.Capture)
-                : Services.GameCompat.EngineRequest.ForRun("off", false, pre.Capture));   // the baseline only captures: judged as that
-        if (!compat.Allowed) { _status.Text = "측정을 시작하지 않았어요: " + compat.Reason; return; }
+        var request = phase == MeasurePhase.FrameGen
+            ? Services.GameCompat.EngineRequest.ForRun(pre.Mode, pre.Upscale, pre.Capture)
+            : Services.GameCompat.EngineRequest.ForRun("off", false, pre.Capture);   // the baseline only captures: judged as that
+        // the user's consent for a protected game counts here as on the 프레임 생성 page, and the session records it
+        var (detected, compat) = Services.GameCompat.GameCompatGuard.Check(w, request);
+        if (!compat.Allowed)
+        {
+            bool canAsk = detected != null && Services.GameCompat.CompatConsent.CanAsk(request, detected, Services.GameCompat.GameCompatGuard.Db, Services.GameCompat.GameCompatGuard.ConsentOff).can;
+            _status.Text = "측정을 시작하지 않았어요: " + compat.Reason +
+                           (canAsk ? " 이 게임에서 쓰려면 '프레임 생성' 화면에서 이 게임에 직접 동의할 수 있어요. 동의한 측정은 기록에 그렇게 남아요." : "");
+            return;
+        }
         if (!await ConfirmGameUseAsync()) return;
         ShowSettings();
         var settings = CurrentSettings();

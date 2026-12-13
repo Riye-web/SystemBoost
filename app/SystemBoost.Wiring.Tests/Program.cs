@@ -31,6 +31,8 @@ internal static class Program
     {
         // Started as the engine: nothing of the app may be touched here (its files are not next to this copy).
         if (args.Contains("--hwnd")) return StandIn.Run(args);
+        if (args.Contains("--game-window")) return StandIn.GameWindow();   // the protected game of the consent tests
+        if (args.Contains("--idle")) { Console.ReadLine(); return 0; }     // the anti-cheat that appears in them
         return Tests.Run();
     }
 }
@@ -58,6 +60,20 @@ internal static class StandIn
         Write("end");
         return 0;
     }
+
+    /// A window of its own process (a copy named sbwiring_game.exe): what protection mode sees as the test game.
+    /// Says its handle, then waits for a line or the end of stdin.
+    public static int GameWindow()
+    {
+        var h = CreateWindowExW(0, "STATIC", "Wiring Test Game", 0x80000000, 0, 0, 10, 10, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+        Console.WriteLine("hwnd " + (long)h);
+        Console.Out.Flush();
+        Console.ReadLine();
+        return 0;
+    }
+
+    [DllImport("user32", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr CreateWindowExW(uint ex, string cls, string name, uint style, int x, int y, int w, int h, IntPtr parent, IntPtr menu, IntPtr inst, IntPtr param);
 }
 
 internal static class Tests
@@ -105,6 +121,7 @@ internal static class Tests
         InstallStandIn();
 
         Engine();
+        Consent();
         Plans();
         Boosts();
         Licence();
@@ -251,6 +268,187 @@ internal static class Tests
         BlockInList(null);
         SwitchOff();
         DestroyWindow(hwnd);
+    }
+
+    // ---------------------------------------------------------------- consent for a protected game (CompatConsent)
+    /// The shipped list plus a protected test game (sbwiring_game.exe, Easy Anti-Cheat, status `status`) and a test
+    /// anti-cheat (sbwiring_ac.exe, scope unknown) that no real program is called like.
+    private static void ListWithTestGame(string status)
+    {
+        var root = System.Text.Json.Nodes.JsonNode.Parse(GameCompatGuard.ShippedJson()!)!.AsObject();
+        root["revision"] = ++_revision;
+        root["emergency"] = new System.Text.Json.Nodes.JsonArray();
+        var acs = root["antiCheats"]!.AsArray();
+        var ac = System.Text.Json.Nodes.JsonNode.Parse(acs.First(a => (string?)a!["id"] == "eac")!.ToJsonString())!.AsObject();
+        ac["id"] = "sbwiring-ac"; ac["name"] = "Wiring Test Anti-Cheat";
+        ac["processes"] = new System.Text.Json.Nodes.JsonArray("sbwiring_ac.exe");
+        ac["services"] = new System.Text.Json.Nodes.JsonArray();
+        ac["files"] = new System.Text.Json.Nodes.JsonArray("sbwiring_ac_marker");
+        acs.Add(ac);
+        var games = root["games"]!.AsArray();
+        var g = System.Text.Json.Nodes.JsonNode.Parse(games.First(x => (string?)x!["id"] == "elden-ring")!.ToJsonString())!.AsObject();
+        g["id"] = "sbwiring-game"; g["name"] = "Wiring Test Game";
+        g["exe"] = new System.Text.Json.Nodes.JsonArray("sbwiring_game.exe");
+        g["pathHints"] = new System.Text.Json.Nodes.JsonArray(); g["folders"] = new System.Text.Json.Nodes.JsonArray(); g["windowClasses"] = new System.Text.Json.Nodes.JsonArray();
+        g["antiCheat"] = new System.Text.Json.Nodes.JsonArray("eac");
+        g["status"] = status;
+        games.Add(g);
+        var db = CompatDb.Load(root.ToJsonString());
+        Check(db.LoadError.Length == 0 && db.Game("sbwiring-game") != null, "the test list loads: " + db.LoadError);
+        typeof(GameCompatGuard).GetMethod("Replace", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, new object[] { db });
+        Check(ReferenceEquals(GameCompatGuard.Db, db), "the test list is in use");
+    }
+
+    /// A copy of this program under another name in a folder of its own (the stand-in's way: exe, dll, runtimeconfig).
+    private static string CopyAs(string folder, string exeName)
+    {
+        var dir = Path.Combine(AppContext.BaseDirectory, folder);
+        Directory.CreateDirectory(dir);
+        var me = Path.Combine(AppContext.BaseDirectory, "SystemBoost.Wiring.Tests");
+        File.Copy(me + ".exe", Path.Combine(dir, exeName), true);
+        foreach (var ext in new[] { ".dll", ".runtimeconfig.json" }) File.Copy(me + ext, Path.Combine(dir, "SystemBoost.Wiring.Tests" + ext), true);
+        return Path.Combine(dir, exeName);
+    }
+
+    private static Process Spawn(string exe, string arg) =>
+        Process.Start(new ProcessStartInfo(exe, arg) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true })!;
+
+    /// Ends a child this test started (by its own handle): a line first, then Kill.
+    private static void EndChild(Process? p)
+    {
+        if (p == null) return;
+        try { if (!p.HasExited) { p.StandardInput.WriteLine("end"); p.StandardInput.Close(); } } catch (Exception) { }
+        try { if (!p.WaitForExit(3000)) p.Kill(); } catch (Exception) { }
+        p.Dispose();
+    }
+
+    private static void Consent()
+    {
+        Process? game = null, anticheat = null;
+        try
+        {
+            game = Spawn(CopyAs("consent-game", "sbwiring_game.exe"), "--game-window");
+            var first = game.StandardOutput.ReadLineAsync();
+            Check(first.Wait(15000) && first.Result is { } line && line.StartsWith("hwnd "), "the test game's window");
+            var hwnd = long.Parse(first.Result!["hwnd ".Length..]);
+            Check(hwnd != 0, "the test game made no window");
+            var window = new GameWindow((ulong)hwnd, "", "Wiring Test Game", 640, 360);
+            var target = GameCompatGuard.TargetOfHwnd((IntPtr)hwnd);
+            Check(string.Equals(target.ExeName, "sbwiring_game.exe", StringComparison.OrdinalIgnoreCase) && !target.OwnProcess, "the window's program: " + target);
+            var request = EngineRequest.ForRun("x2", false, "wgc");
+
+            FrameGenEngine Fresh(string status = "unknown")
+            {
+                ListWithTestGame(status);
+                SwitchOff();
+                File.Delete(LogFile);
+                File.Delete(GameCompatGuard.ConsentPath);
+                return new FrameGenEngine();
+            }
+            bool Refused(FrameGenEngine e, bool measure = false)
+            {
+                try { e.Start(window, Options("x2"), measure); return false; }
+                catch (GameCompatBlockedException) { return true; }
+            }
+            void Give() { if (GameCompatGuard.GiveConsent(target, request) is { } why) throw new Exception("consent refused: " + why); }
+            bool Started() => Wait(() => Lines().Any(l => l.StartsWith("start ")));
+            bool EndedSoon() => Wait(() => Lines().Contains("end"), (GameCompatGuard.WatchSeconds + 6) * 1000);
+
+            Test("consent: a protected game without consent starts nothing, and the dialog may be offered", () =>
+            {
+                using var e = Fresh();
+                Check(Refused(e), "started without consent");
+                Thread.Sleep(700);
+                Check(Lines().Length == 0, "an engine process started");
+                var d = GameCompatGuard.Detect(target);
+                Check(d.Entry?.Id == "sbwiring-game" && d.Protected, "the test game is not protected");
+                Check(CompatConsent.CanAsk(request, d, GameCompatGuard.Db, GameCompatGuard.ConsentOff).can, "the dialog is not offered");
+            });
+            Test("consent: with the user's consent the engine starts on that game, and the run says so (page marker, measurement)", () =>
+            {
+                using var e = Fresh();
+                Give();
+                var c = GameCompatGuard.ConsentOf(GameCompatGuard.Detect(target));
+                Check(c != null && c.Game == "list:sbwiring-game" && c.AppVersion == GameCompatGuard.AppVersionText && c.ListRevision == GameCompatGuard.Db.Revision, "the record");
+                Check(!Refused(e), "refused with consent");
+                Check(Started() && e.RunConsent?.Game == "list:sbwiring-game", "the run does not carry the consent");
+                Thread.Sleep((GameCompatGuard.WatchSeconds + 1) * 1000);
+                Check(!Lines().Contains("end"), "the watch stopped a consented run");
+                e.Stop();
+                Check(Wait(() => Lines().Contains("end")), "ended");
+                File.Delete(LogFile);
+                using var m = new FrameGenEngine();
+                Check(!Refused(m, measure: true) && m.RunConsent != null, "the measurement's start");
+                m.Stop();
+                Check(Wait(() => Lines().Contains("end")), "ended");
+            });
+            Test("consent: withdrawn while it runs, the run stops and nothing starts again", () =>
+            {
+                using var e = Fresh();
+                string? stopped = null;
+                e.CompatStopped += r => stopped = r;
+                Give();
+                Check(!Refused(e) && Started(), "starts");
+                Check(GameCompatGuard.WithdrawConsent("list:sbwiring-game") == null, "withdrawn");
+                Check(EndedSoon() && stopped is { Length: > 0 }, "still running after the withdrawal");
+                Check(Refused(e), "started again without consent");
+            });
+            Test("consent: the remote switch 'protected.consent' starts nothing and stops a running consented run", () =>
+            {
+                using var e = Fresh();
+                Give();
+                SwitchOff(RemoteFeature.ProtectedConsent);
+                Check(Refused(e), "started while the switch is off");
+                SwitchOff();
+                string? stopped = null;
+                e.CompatStopped += r => stopped = r;
+                Check(!Refused(e) && Started(), "starts with the switch on");
+                SwitchOff(RemoteFeature.ProtectedConsent);
+                Check(EndedSoon() && stopped is { Length: > 0 }, "still running with the switch off");
+                SwitchOff();
+            });
+            Test("consent: an anti-cheat the consent did not cover appearing stops the run and asks again", () =>
+            {
+                using var e = Fresh();
+                string? stopped = null;
+                e.CompatStopped += r => stopped = r;
+                Give();
+                Check(!Refused(e) && Started(), "starts");
+                anticheat = Spawn(CopyAs("consent-ac", "sbwiring_ac.exe"), "--idle");
+                Check(EndedSoon(), "still running with another anti-cheat");
+                Check(stopped != null && stopped.Contains("동의할 때 없던") && stopped.Contains("Wiring Test Anti-Cheat"), stopped ?? "no reason");
+                Check(CompatConsent.CanAsk(request, GameCompatGuard.Detect(target), GameCompatGuard.Db, null).can, "not asked again");
+                Check(Refused(e), "started again on the old consent");
+                EndChild(anticheat); anticheat = null;
+            });
+            Test("consent: the list marking the game officially restricted stops a consented run, and consent cannot be given", () =>
+            {
+                using var e = Fresh();
+                string? stopped = null;
+                e.CompatStopped += r => stopped = r;
+                Give();
+                Check(!Refused(e) && Started(), "starts");
+                ListWithTestGame("restricted");
+                Check(EndedSoon() && stopped is { Length: > 0 }, "still running after the list changed");
+                Check(Refused(e), "started on a restricted game");
+                Check(GameCompatGuard.GiveConsent(target, request) is { Length: > 0 }, "consent given for a restricted game");
+            });
+            Test("consent: the FPS overlay and per-game settings are not opened by it", () =>
+            {
+                using var e = Fresh();
+                Give();
+                Check(!GameCompatGuard.Decide(CompatFeature.Overlay, target).Allowed, "overlay");
+                Check(!GameCompatGuard.Decide(CompatFeature.PerGameSettings, target).Allowed, "per-game settings");
+            });
+        }
+        finally
+        {
+            EndChild(anticheat);
+            EndChild(game);
+            try { File.Delete(GameCompatGuard.ConsentPath); } catch (Exception) { }
+            BlockInList(null);
+            SwitchOff();
+        }
     }
 
     // ---------------------------------------------------------------- the plan at the point of use

@@ -68,6 +68,9 @@ public sealed class MeasureSessionInfo
     public string Source { get; set; } = "app";
     /// The matrix's label for the frame generation run (x2, x3, x4); "" on the page (Settings says it).
     public string FrameGenLabel { get; set; } = "";
+    /// A protected game measured with the user's consent (GameCompat.CompatConsent): the game and when it was agreed to,
+    /// e.g. "ELDEN RING · 2026-12-13 동의 · 앱 0.9.2 · 목록 5판"; "" for an ordinary run.
+    public string ProtectedConsent { get; set; } = "";
 
     public string ResolutionText => MeasureConditions.Resolution(WindowWidth, WindowHeight);
 }

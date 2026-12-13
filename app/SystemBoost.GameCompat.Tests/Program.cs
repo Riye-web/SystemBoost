@@ -45,6 +45,7 @@ internal static class Program
         OverviewTests.Run();
         AuditTests.Run();
         UnknownTests.Run();
+        ConsentTests.Run();
         Console.WriteLine($"{T.Passed} passed, {T.Failed} failed");
         return T.Failed == 0 ? 0 : 1;
     }

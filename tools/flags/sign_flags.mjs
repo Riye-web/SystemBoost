@@ -3,7 +3,8 @@
 // flags.json (see flags.example.json):
 //   {"kind":"sb-feature-flags","revision":2,"issued":"2026-12-10T09:00:00Z","expires":"2027-06-08T09:00:00Z","minAppVersion":"0.9.0",
 //    "rules":[{"id":"fg-off-0.9.1","feature":"framegen","from":"0.9.1","to":"0.9.1","message":"..."}]}
-//   features: framegen, upscaling, capture.dxgi, capture.wgc, measure, app (the whole version: every feature above off,
+//   features: framegen, upscaling, capture.dxgi, capture.wgc, measure, protected.consent (the user's consent for a
+//   protected game: off, every consent counts as none; app 0.9.2+), app (the whole version: every feature above off,
 //   and "rollbackTo" offers going back to that older version). Rules only turn things off. revision must be higher than
 //   the one live (the admin page shows it); to lift a switch, sign a higher revision without that rule.
 //   expires: after that moment apps ignore the file and go back to what their own build allows, so a switch that has to
@@ -22,7 +23,7 @@ const out = opt("--out", ""), days = Number(opt("--days", "180"));
 const input = args[0];
 if (!input) { console.error("usage: node sign_flags.mjs flags.json [--key file] [--out file] [--days 180]"); process.exit(2); }
 
-const FEATURES = ["framegen", "upscaling", "capture.dxgi", "capture.wgc", "measure", "app"];
+const FEATURES = ["framegen", "upscaling", "capture.dxgi", "capture.wgc", "measure", "protected.consent", "app"];
 const VER = /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const text = readFileSync(input, "utf8").replace(/^\uFEFF/, "");
 const set = JSON.parse(text);

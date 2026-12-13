@@ -37,6 +37,12 @@
           <TextBlock Classes="muted" TextWrapping="Wrap" Text="{Binding CompatLines}" />
           <TextBlock Classes="label" TextWrapping="Wrap" Classes.accent="{Binding CompatBlocked}" Text="{Binding CompatVerdict}" />
           <TextBlock Classes="label accent" TextWrapping="Wrap" FontWeight="Bold" Text="{Binding CompatStopNote}" IsVisible="{Binding HasCompatStopNote}" />
+          <!-- consent for this one protected game (CompatConsent): offered only where it can open the block -->
+          <TextBlock Classes="label" TextWrapping="Wrap" Text="{Binding ConsentLine}" IsVisible="{Binding HasConsentLine}" />
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button x:Name="ConsentButton" Classes="ghost" Content="이 게임에서 내 책임으로 사용하기…" IsVisible="{Binding ConsentOffer}" />
+            <Button x:Name="WithdrawConsentButton" Classes="ghost" Content="동의 철회" IsVisible="{Binding HasConsent}" />
+          </StackPanel>
           <TextBlock x:Name="CompatNoteText" Classes="muted" TextWrapping="Wrap" />
         </StackPanel>
         <StackPanel Grid.Column="1" Spacing="8" Margin="12,0,0,0" VerticalAlignment="Center">
@@ -66,6 +72,10 @@
               <TextBlock Classes="h2" Text="실시간 측정" />
               <Border BorderBrush="{StaticResource SbOrange}" BorderThickness="1" CornerRadius="6" Padding="6,1" IsVisible="{Binding Running}">
                 <TextBlock Text="실행 중" FontSize="11" Foreground="{StaticResource SbOrange}" FontWeight="SemiBold" />
+              </Border>
+              <!-- while a run the user's consent opened goes on (a protected game) -->
+              <Border Background="{StaticResource SbOrange}" CornerRadius="6" Padding="6,1" IsVisible="{Binding ConsentRunning}">
+                <TextBlock Text="{Binding ConsentMarker}" FontSize="11" Foreground="Black" FontWeight="SemiBold" />
               </Border>
             </StackPanel>
             <Grid ColumnDefinitions="*,12,*,12,*,12,*" RowDefinitions="Auto,12,Auto">

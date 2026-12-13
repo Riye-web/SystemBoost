@@ -92,6 +92,38 @@ public sealed class FrameGenViewModel : ViewModelBase, IDisposable
     public CompatDecision? CompatDecisionNow => _compatDecision;
     private int _compatAsk;
 
+    // ---- consent for a protected game (CompatConsent): offered only where it can open the block, per game
+    private bool _consentOffer, _hasConsent, _consentRunning;
+    private string _consentLine = "", _consentKey = "";
+    /// The chosen game is blocked and the user's consent could open it: '이 게임에서 내 책임으로 사용하기' is shown.
+    public bool ConsentOffer { get => _consentOffer; private set => Set(ref _consentOffer, value); }
+    /// The chosen game has the user's consent: the line about it and '동의 철회' are shown.
+    public bool HasConsent { get => _hasConsent; private set => Set(ref _hasConsent, value); }
+    public string ConsentLine { get => _consentLine; private set { if (Set(ref _consentLine, value)) Raise(nameof(HasConsentLine)); } }
+    public bool HasConsentLine => _consentLine.Length > 0;
+    /// The run going on now was opened by the user's consent (the marker on the page).
+    public bool ConsentRunning { get => _consentRunning; private set => Set(ref _consentRunning, value); }
+    public string ConsentMarker => ConsentText.Marker;
+
+    /// Takes the chosen game's consent back; a run it opened stops at the engine's next watch.
+    public void WithdrawConsent()
+    {
+        if (_consentKey.Length == 0) return;
+        var error = GameCompatGuard.WithdrawConsent(_consentKey);
+        Status = error ?? (Running && ConsentRunning ? "동의를 철회했어요. 실행 중인 프레임 생성은 곧 멈춰요." : "동의를 철회했어요. 이 게임은 다시 보호 모드로 막혀요.");
+        _ = UpdateCompatAsync();
+    }
+
+    /// After the dialog: writes the consent for the chosen game (looked at again now). Null when it holds.
+    public string? GiveConsent()
+    {
+        if (SelectedWindow is not { } w) return "게임 창을 먼저 고르세요";
+        var error = GameCompatGuard.GiveConsent(GameCompatGuard.TargetOf(w), CurrentRequest);
+        Status = error ?? "이 게임에 동의했어요. 이제 시작할 수 있어요. 동의는 언제든 철회할 수 있어요.";
+        _ = UpdateCompatAsync();
+        return error;
+    }
+
     private EngineRequest CurrentRequest => EngineRequest.ForRun(Mode, Upscale, Platform.IsWindows ? Capture : "wgc");
 
     /// Looks at the chosen game again (off the UI thread: it lists processes and services).
@@ -117,9 +149,21 @@ public sealed class FrameGenViewModel : ViewModelBase, IDisposable
         _compatDecision = decision;
         CompatLines = d == null ? "게임과 안티치트를 확인하지 못했어요" : string.Join("\n", CompatPolicy.Describe(d));
         CompatBlocked = !decision.Allowed;
+        var db = GameCompatGuard.Db;
+        var consent = GameCompatGuard.ConsentOf(d);
+        var off = GameCompatGuard.ConsentOff;
+        _consentKey = consent?.Game ?? "";
+        HasConsent = consent != null;
+        ConsentOffer = d != null && !decision.Allowed && CompatConsent.CanAsk(CurrentRequest, d, db, off).can;
+        ConsentLine = consent != null
+            ? $"이 게임에 동의했어요: {consent.Summary}" + (consent.AntiCheatLabels.Count > 0 ? $" · 안티치트 {string.Join(", ", consent.AntiCheatLabels)}" : "") +
+              (decision.Consent != null ? "" : " · 지금은 동의로도 켤 수 없어요(아래 이유)")
+            : ConsentOffer ? "이 게임이 막혀 있어요. 위험을 알고도 이 게임에서 쓰려면, 내용을 읽고 이 게임 하나에만 직접 동의할 수 있어요. 동의하지 않으면 지금처럼 막혀 있어요."
+            : d != null && !decision.Allowed && off != null && CompatConsent.GameKey(d) != null ? "보호 게임 동의 기능이 지금 꺼져 있어요. " + off
+            : "";
         // frame generation and upscaling have rules of their own: both are shown, the reason is the deciding one's
         string Line(CompatFeature f) => d == null ? "" :
-            $"{CompatText.Korean(f)}: {(CompatPolicy.Decide(f, d, GameCompatGuard.Db.Revision).Allowed ? "켤 수 있어요" : "막혀 있어요")}";
+            $"{CompatText.Korean(f)}: {(CompatConsent.Decide(new EngineRequest(f == CompatFeature.FrameGeneration, f == CompatFeature.Upscaling, false), d, db, consent, off) is { Allowed: true } x ? x.Consent != null ? "동의로 켤 수 있어요" : "켤 수 있어요" : "막혀 있어요")}";
         CompatVerdict = (d == null ? "" : Line(CompatFeature.FrameGeneration) + " · " + Line(CompatFeature.Upscaling) + "\n") +
                         (decision.Allowed ? "지금 설정으로 시작할 수 있어요. " : $"지금 설정으로는 시작하지 않아요({CompatText.Korean(decision.Feature)}). ") + decision.Reason;
     }
@@ -531,6 +575,7 @@ public sealed class FrameGenViewModel : ViewModelBase, IDisposable
             EndSession();
             _statsWatch.Stop();
             Running = Generating = false;
+            ConsentRunning = false;
             ShowAfmfWarning = false;
             AutoReason = "";
             ResourceManagers.GameProcess = null;
@@ -626,6 +671,7 @@ public sealed class FrameGenViewModel : ViewModelBase, IDisposable
         {
             _engine.Start(SelectedWindow, o);   // protection mode decides inside; a block throws below
             CompatStopNote = "";
+            ConsentRunning = _engine.RunConsent != null;
             ResourceManagers.GameProcess = ResourceManagers.ProcessOfWindow(SelectedWindow);
             _dlssResting = false;
             _dlssSince = 0;
@@ -656,6 +702,7 @@ public sealed class FrameGenViewModel : ViewModelBase, IDisposable
         // while frame generation is on (the stats' "idle" and "trial" are always false, still read by the parser).
         bool on = s.Mode != 1 || Upscale;
         Generating = on;
+        ConsentRunning = _engine.RunConsent != null;   // SetMode may have needed the consent later in the run
         SrcFps = s.SrcFps.ToString("0", Inv);
         OutFps = s.OutFps.ToString("0", Inv);
         Multiplier = s.Multiplier.ToString("0.00", Inv);

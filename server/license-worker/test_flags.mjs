@@ -120,6 +120,8 @@ r = await adm("/flags", { envelope: envelope(set(1)) });
 assert.equal(r.http, 409); assert.equal(JSON.parse(kv.get("flags:latest")).revision, 2); ok("older revision after a newer one: 409, live file unchanged");
 r = await adm("/flags", { envelope: envelope(set(3, [{ feature: "raytracing" }])) });
 assert.equal(r.http, 200); assert.deepEqual(r.unknown, ["raytracing"]); ok("a feature the app does not know is accepted and reported");
+r = await adm("/flags/check", { envelope: envelope(set(4, [{ feature: "protected.consent", message: "보호 게임 동의를 잠시 껐어요" }])) });
+assert.deepEqual([r.http, r.ok, r.unknown], [200, true, []]); ok("protected.consent (app 0.9.2+: the user's consent for a protected game) is a known feature");
 
 // the signing tool's output passes the server check (and so the app's: same bytes, same algorithm)
 const TOOL = fileURLToPath(new URL("../../tools/flags/sign_flags.mjs", import.meta.url));

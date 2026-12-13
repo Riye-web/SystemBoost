@@ -160,9 +160,10 @@ public static class GameCompatGuard
         return new SystemSnapshot(procs, services, p => File.Exists(p) || Directory.Exists(p), read, DateTime.Now.ToString("yyyy-MM-dd"));
     }
 
-    public static CompatDetection Detect(GameTarget target)
+    public static CompatDetection Detect(GameTarget target) => Detect(target, Db);
+
+    private static CompatDetection Detect(GameTarget target, CompatDb db)
     {
-        var db = Db;
         var d = CompatDetector.Detect(db, target, Snapshot(db));
         // an unlisted game known by its folder only: PcWideBlock looks at it again while it runs
         if (d.Entry == null && d.Protected && target.ExePath is { Length: > 0 } path && d.Hits.Any(h => h.Linked && h.Evidence.Contains("게임 폴더")))
@@ -174,19 +175,84 @@ public static class GameCompatGuard
 
     public static CompatDetection Detect(GameWindow w) => Detect(TargetOf(w));
 
-    /// The decision for one engine run on this window. Anything going wrong while looking says no.
+    /// The decision for one engine run on this window, the user's consent for a protected game included
+    /// (CompatConsent). Anything going wrong while looking says no.
     public static (CompatDetection? detection, CompatDecision decision) Check(GameWindow w, EngineRequest request)
+    {
+        GameTarget target;
+        try { target = TargetOf(w); }
+        catch (Exception) { return (null, Failed(request.Features().First())); }
+        return CheckTarget(target, request);
+    }
+
+    /// The same for a target already looked up (the engine's SetMode asks for the run's own target).
+    public static (CompatDetection? detection, CompatDecision decision) CheckTarget(GameTarget target, EngineRequest request)
     {
         try
         {
-            var d = Detect(w);
-            return (d, CompatPolicy.DecideEngine(request, d, Db.Revision));
+            var db = Db;
+            var d = Detect(target, db);
+            return (d, CompatConsent.Decide(request, d, db, ConsentOf(d), ConsentOff));
         }
         catch (Exception)
         {
             return (null, Failed(request.Features().First()));
         }
     }
+
+    // ---- consent for a protected game (Pure/CompatConsent.cs): protected-consent.json in the data folder, this PC only
+
+    public static string ConsentPath => Path.Combine(Platform.DataDir, CompatConsent.FileName);
+
+    /// Why consent is off now (the remote switch 'protected.consent', or a switch for the whole version), null when on.
+    public static string? ConsentOff => Update.RemoteSwitches.Blocked(Update.RemoteFeature.ProtectedConsent);
+
+    /// Raised when a consent is given or withdrawn (on the caller's thread).
+    public static event Action? ConsentChanged;
+
+    /// The record for the game behind this detection, or null. An unreadable file holds none.
+    public static ConsentRecord? ConsentOf(CompatDetection? d)
+    {
+        if (d == null || CompatConsent.GameKey(d) is not { } key) return null;
+        lock (ConsentGate) return ConsentBook.Load(ConsentPath).Find(key);
+    }
+
+    /// Every game agreed to, for the lists on the pages.
+    public static IReadOnlyList<ConsentRecord> Consents()
+    {
+        lock (ConsentGate) return ConsentBook.Load(ConsentPath).Games.ToList();
+    }
+
+    /// The user ticked the box, waited and agreed in the dialog: the game behind the target is looked at again now and
+    /// its record written. Null when it holds, else why not (nothing is written then).
+    public static string? GiveConsent(GameTarget target, EngineRequest request)
+    {
+        try
+        {
+            var db = Db;
+            var d = Detect(target, db);
+            var (can, why) = CompatConsent.CanAsk(request, d, db, ConsentOff);
+            if (!can) return why;
+            if (CompatConsent.Record(d, AppVersionText, db.Revision, DateTime.Now) is not { } record) return "어떤 게임인지 확인하지 못해서 동의를 저장하지 않았어요.";
+            bool ok;
+            lock (ConsentGate) ok = ConsentBook.Give(ConsentPath, record);
+            if (!ok) return "동의를 저장하지 못했어요. 데이터 폴더에 쓸 수 없는지 확인해 주세요.";
+            ConsentChanged?.Invoke();
+            return null;
+        }
+        catch (Exception) { return "게임과 안티치트를 다시 확인하지 못해서 동의를 저장하지 않았어요."; }
+    }
+
+    /// Takes a game's consent back. A run it opened stops at the next watch (WatchSeconds). Null when done, else why not.
+    public static string? WithdrawConsent(string gameKey)
+    {
+        bool ok;
+        lock (ConsentGate) ok = ConsentBook.Withdraw(ConsentPath, gameKey, DateTime.Now);
+        ConsentChanged?.Invoke();
+        return ok ? null : "철회를 저장하지 못했어요. 데이터 폴더에 쓸 수 없는지 확인해 주세요.";
+    }
+
+    private static readonly object ConsentGate = new();
 
     /// One feature for one target. Fails closed.
     public static CompatDecision Decide(CompatFeature feature, GameTarget target)
@@ -198,10 +264,17 @@ public static class GameCompatGuard
     private static CompatDecision Failed(CompatFeature f) =>
         new(f, false, false, null, $"게임과 안티치트를 확인하지 못해서 {CompatText.Korean(f)}{CompatPolicy.Eul(CompatText.Korean(f))} 켜지 않았어요. 잠시 뒤 다시 시도해 주세요.", Db.Revision);
 
-    /// For the runtime watch: null = keep running, else why it stops. Fails closed.
+    /// For the runtime watch: null = keep running, else why it stops. A run the user's consent opened keeps running
+    /// only while that consent holds (same game, same anti-cheat families, switch on, not officially restricted).
+    /// Fails closed.
     public static string? RuntimeStop(GameTarget target, EngineRequest request)
     {
-        try { return CompatPolicy.RuntimeStop(request, Detect(target), Db.Revision); }
+        try
+        {
+            var db = Db;
+            var d = Detect(target, db);
+            return CompatConsent.RuntimeStop(request, d, db, ConsentOf(d), ConsentOff);
+        }
         catch (Exception) { return "프레임 생성을 멈췄어요. 실행 중에 게임과 안티치트를 다시 확인하지 못했어요."; }
     }
 

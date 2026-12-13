@@ -155,8 +155,15 @@ public sealed class MeasureRunner : IDisposable
             StopSystem();
             return e is GameCompat.GameCompatBlockedException ? e.Message : "측정을 시작하지 못했어요: " + e.Message;
         }
+        NoteConsent();
         Changed?.Invoke();
         return null;
+    }
+
+    /// A run the user's consent for a protected game opened is recorded as such in the session (summary.json, report).
+    private void NoteConsent()
+    {
+        if (_info != null && _engine.RunConsent is { } c) _info.ProtectedConsent = $"{c.Name} · {c.Summary}";
     }
 
     public void Cancel()
@@ -222,6 +229,7 @@ public sealed class MeasureRunner : IDisposable
             End(e is GameCompat.GameCompatBlockedException ? "오류: " + e.Message : "오류: 다음 반복을 시작하지 못했어요: " + e.Message);
             return;
         }
+        NoteConsent();
         Changed?.Invoke();
     }
 

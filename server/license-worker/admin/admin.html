@@ -756,7 +756,7 @@ $("cpUpload").onclick = async () => {
   } catch (e) { if (e.message !== "401") cpSay(e.message, "err"); }
 };
 // ------------------------------------------------------------ remote feature switches (src/flags.js), as the list above
-const FS_FEATURE = { framegen: "프레임 생성", upscaling: "업스케일", "capture.dxgi": "DXGI 캡처", "capture.wgc": "WGC 캡처", measure: "실제 게임 측정", app: "이 버전 전체" };
+const FS_FEATURE = { framegen: "프레임 생성", upscaling: "업스케일", "capture.dxgi": "DXGI 캡처", "capture.wgc": "WGC 캡처", measure: "실제 게임 측정", "protected.consent": "보호 게임 동의 사용", app: "이 버전 전체" };
 let fsEnvelope = "";
 function fsSay(t, cls) { $("fsMsg").textContent = t; $("fsMsg").className = cls || "mut"; }
 const fsRule = r => `<b>${esc(FS_FEATURE[String(r.feature).toLowerCase()] || r.feature)}</b> 끄기 · 앱 ${r.from || r.to ? (r.from === r.to ? esc(r.from) : `${r.from ? esc(r.from) + "부터" : ""} ${r.to ? esc(r.to) + "까지" : ""}`) : "모든 버전"}${r.rollbackTo ? ` · ${esc(r.rollbackTo)}로 되돌리기 권하기` : ""}${r.message ? `<div class="mut">앱에 보이는 말: ${esc(r.message)}</div>` : ""}`;

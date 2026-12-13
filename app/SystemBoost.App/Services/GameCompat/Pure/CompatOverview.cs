@@ -17,11 +17,12 @@ public sealed record CompatSummary(int Revision, string Updated, int Games, int 
 
     /// Said above every price and before paying: the paid features do not open these games. Counted from the list.
     public string BuyingNote() =>
-        "안티치트가 있는 게임에서는 프레임 생성과 업스케일이 켜지지 않아요. 유료 플랜을 사도 같아요. " +
+        "안티치트가 있는 게임에서는 기본으로 프레임 생성과 업스케일이 켜지지 않아요. 유료 플랜을 사도 같아요. " +
         (!ListLoaded || FrameGenBlocked == 0 ? ""
          : FrameGenBlocked == Games ? $"목록에 있는 인기 게임 {Games}개({string.Join(", ", BlockedNames)})는 지금 모두 막혀 있어요. "
          : $"목록에 있는 게임 {Games}개 중 {FrameGenBlocked}개({string.Join(", ", BlockedNames)})가 지금 막혀 있어요. ") +
-        "목록은 바뀔 수 있으니, 사기 전에 '호환성 검사'에서 내 게임을 먼저 확인해 주세요.";
+        "목록은 바뀔 수 있으니, 사기 전에 '호환성 검사'에서 내 게임을 먼저 확인해 주세요. " +
+        "막힌 게임도 사용자가 그 게임 하나에 직접 동의하면 켤 수 있지만(게임사가 공식적으로 제한한 게임은 동의해도 막혀요), 게임 계정에 조치가 있을 수 있어서 그걸 기대하고 사는 건 권하지 않아요.";
 
     /// 호환성 검사 finds only the listed games on this PC: how to check any other one. Always shown with the results.
     public string OtherGamesNote() =>

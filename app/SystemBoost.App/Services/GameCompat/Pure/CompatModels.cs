@@ -223,8 +223,13 @@ public sealed record CompatDetection(GameTarget Target, GameEntry? Entry, IReadO
 
 /// Allowed with NeedsNotice: the one-time game notice (GameNotice) is still asked. A blocked decision has no
 /// switch that opens it: no parameter, no setting and no dialog answer goes into CompatPolicy.
+/// Consent: set only by CompatConsent.Decide, when the run is allowed because the user agreed to use it in this
+/// protected game (the record that allowed it); null for every decision CompatPolicy makes.
 public sealed record CompatDecision(CompatFeature Feature, bool Allowed, bool NeedsNotice, CompatStatus? Status,
-                                    string Reason, int DbRevision);
+                                    string Reason, int DbRevision)
+{
+    public ConsentRecord? Consent { get; init; }
+}
 
 /// What one engine run asks for. The engine always captures the game's window; frame generation and upscaling are
 /// judged on their own, and the capture is judged on its own when the run neither generates nor upscales

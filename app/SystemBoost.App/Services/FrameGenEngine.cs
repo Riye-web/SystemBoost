@@ -120,7 +120,9 @@ public sealed class FrameGenEngine : IDisposable
     /// measure: 실제 게임 측정 (Services/Measure/MeasureRunner.cs). The stats lines come once a second and list every
     /// frame gap (--frame-times); no run log, the measurement keeps its own files.
     /// Every start passes protection mode first (GameCompat.GameCompatGuard): a game it blocks throws
-    /// GameCompatBlockedException and nothing starts. There is no way to start the engine on a window around it.
+    /// GameCompatBlockedException and nothing starts. The only thing that opens such a block is the user's own consent for
+    /// that one protected game (GameCompat.CompatConsent: never for an official restriction or an emergency block, and
+    /// the remote switch 'protected.consent' takes it away); nothing starts the engine on a window around it.
     public void Start(GameWindow window, FrameGenOptions o, bool measure = false)
     {
         // the plan in force, whoever asks (the page, the measurement, a saved or applied choice): what it lacks is
@@ -140,6 +142,7 @@ public sealed class FrameGenEngine : IDisposable
         Stop();
         _runRequest = request;
         _runTarget = target;
+        RunConsent = decision.Consent;   // a protected game the user agreed to: the page marks the run, the measurement records it
         _compatStopping = false;
         ulong windowId = window.Id;
         var inv = CultureInfo.InvariantCulture;
@@ -208,6 +211,10 @@ public sealed class FrameGenEngine : IDisposable
     private volatile GameCompat.EngineRequest? _runRequest;
     private GameCompat.GameTarget? _runTarget;
     private volatile bool _compatStopping;
+
+    /// The user's consent this run started under (a protected game, GameCompat.CompatConsent), null for an ordinary run.
+    /// The watch keeps asking: a run the consent no longer covers is stopped like any other protection stop.
+    public GameCompat.ConsentRecord? RunConsent { get; private set; }
 
     private void CompatWatch(Process p, GameCompat.GameTarget target, bool measure)
     {
@@ -305,9 +312,11 @@ public sealed class FrameGenEngine : IDisposable
             !string.Equals(mode, "off", StringComparison.OrdinalIgnoreCase))
         {
             if (Update.RemoteSwitches.Blocked(Update.RemoteFeature.FrameGen) is { } off) { CompatRefused?.Invoke(off); return; }
-            var d = GameCompat.GameCompatGuard.Decide(GameCompat.CompatFeature.FrameGeneration, target);
+            var next = run with { FrameGeneration = true };
+            var (_, d) = GameCompat.GameCompatGuard.CheckTarget(target, next);   // the user's consent counts here too
             if (!d.Allowed) { CompatRefused?.Invoke(d.Reason); return; }
-            _runRequest = run with { FrameGeneration = true };
+            if (d.Consent != null) RunConsent = d.Consent;
+            _runRequest = next;
         }
         Send($"mode {mode}");
     }

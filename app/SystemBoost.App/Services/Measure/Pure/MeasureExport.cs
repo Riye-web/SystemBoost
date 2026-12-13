@@ -132,6 +132,7 @@ public static class MeasureExport
                 ["displayGpu"] = s.DisplayGpuName,
                 ["refreshHz"] = s.RefreshHz,
                 ["appVersion"] = s.AppVersion,
+                ["protectedConsent"] = s.ProtectedConsent,
             },
             ["hardware"] = s.Hardware,
             ["measured"] = new Dictionary<string, object?>
@@ -391,6 +392,7 @@ td.n{font-variant-numeric:tabular-nums;white-space:nowrap}
         if (s.CaptureApi.Length > 0) Cond("캡처", s.CaptureApi == "dxgi" ? "화면 캡처(DXGI)" : "창 캡처(WGC)");
         if (s.GenGpuName.Length > 0) Cond("생성 GPU", s.GenGpuName);
         if (s.RefreshHz > 0) Cond("모니터 주사율", Math.Round(s.RefreshHz).ToString("0", Inv) + "Hz");
+        if (s.ProtectedConsent.Length > 0) Cond("보호 게임 동의", "동의하고 사용 · " + s.ProtectedConsent);
         Cond("기록 ID", s.Id);
         h.Append("</table></div>");
 

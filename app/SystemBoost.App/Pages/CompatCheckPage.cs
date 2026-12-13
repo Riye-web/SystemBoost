@@ -31,6 +31,7 @@ public sealed class CompatCheckPage : UserControl
     private readonly TextBlock _history = Ui.Text("", "muted", wrap: true);
     private readonly Button _again = Ui.Button("다시 검사", "primary");
     private readonly Button _update = Ui.Button("목록 업데이트 확인", "ghost");
+    private readonly StackPanel _consents = new() { Spacing = 8 };   // the protected games the user agreed to
 
     public CompatCheckPage()
     {
@@ -58,6 +59,14 @@ public sealed class CompatCheckPage : UserControl
         top.Children.Add(_games);
         root.Children.Add(Ui.Card(top));
 
+        var consent = new StackPanel { Spacing = 8 };
+        consent.Children.Add(Ui.Text("동의하고 쓰는 보호 게임", "h2"));
+        consent.Children.Add(Ui.Text("막힌 게임 가운데 사용자가 '프레임 생성' 화면에서 직접 동의한 게임이에요. 동의는 게임마다 따로이고, 이 PC에만 저장돼요. " +
+                                     "철회하면 그 게임은 바로 다시 막히고, 그 게임에서 돌고 있던 프레임 생성은 몇 초 안에 멈춰요. " +
+                                     "게임사가 공식적으로 제한한 게임은 동의해도 켜지지 않아요.", "muted", wrap: true));
+        consent.Children.Add(_consents);
+        root.Children.Add(Ui.Card(consent));
+
         root.Children.Add(Ui.Card(FeatureGuide()));
 
         var list = new StackPanel { Spacing = 8 };
@@ -74,7 +83,38 @@ public sealed class CompatCheckPage : UserControl
         _again.Click += async (_, _) => await Task.WhenAll(ScanAsync(), PcAsync());
         _update.Click += async (_, _) => { _update.IsEnabled = false; await CompatUpdater.CheckAsync(appStart: true); _update.IsEnabled = true; ShowList(); await ScanAsync(); };
         GameCompatGuard.DbChanged += () => Avalonia.Threading.Dispatcher.UIThread.Post(async () => { ShowList(); await ScanAsync(); });
-        AttachedToVisualTree += async (_, _) => { ShowList(); await Task.WhenAll(ScanAsync(), PcAsync()); };
+        AttachedToVisualTree += async (_, _) => { ShowList(); ShowConsents(); await Task.WhenAll(ScanAsync(), PcAsync()); };
+        GameCompatGuard.ConsentChanged += () => Avalonia.Threading.Dispatcher.UIThread.Post(ShowConsents);
+    }
+
+    private void ShowConsents()
+    {
+        _consents.Children.Clear();
+        var list = GameCompatGuard.Consents();
+        if (GameCompatGuard.ConsentOff is { } off)
+            _consents.Children.Add(Ui.Text("보호 게임 동의 기능이 지금 꺼져 있어서, 아래 게임도 막혀 있어요. " + off, "label", wrap: true));
+        if (list.Count == 0) { _consents.Children.Add(Ui.Text("동의한 게임이 없어요.", "muted")); return; }
+        foreach (var c in list)
+        {
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(0, 2) };
+            var text = new StackPanel { Spacing = 2 };
+            text.Children.Add(Ui.Text(c.Name, "label"));
+            text.Children.Add(Ui.Text($"{c.At} 동의 · 앱 {c.AppVersion} · 호환성 목록 {c.ListRevision}판" +
+                                      (c.AntiCheatLabels.Count > 0 ? $" · 안티치트 {string.Join(", ", c.AntiCheatLabels)}" : ""), "muted", wrap: true));
+            row.Children.Add(text);
+            var withdraw = Ui.Button("동의 철회", "ghost");
+            withdraw.VerticalAlignment = VerticalAlignment.Center;
+            var key = c.Game;
+            withdraw.Click += (_, _) =>
+            {
+                var error = GameCompatGuard.WithdrawConsent(key);
+                ShowConsents();
+                if (error != null) _consents.Children.Insert(0, Ui.Text(error, "label", wrap: true));
+            };
+            Grid.SetColumn(withdraw, 1);
+            row.Children.Add(withdraw);
+            _consents.Children.Add(row);
+        }
     }
 
     // ---- this PC (Windows): the requirements and the feature lines, for the plan in force
