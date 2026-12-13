@@ -13,9 +13,9 @@
     },
     "component": {
       "type": "application",
-      "bom-ref": "systemboost:SystemBoost@0.9.0",
+      "bom-ref": "systemboost:SystemBoost@0.9.1",
       "name": "SystemBoost",
-      "version": "0.9.0",
+      "version": "0.9.1",
       "supplier": {
         "name": "Riye"
       },
@@ -2361,7 +2361,7 @@
   ],
   "dependencies": [
     {
-      "ref": "systemboost:SystemBoost@0.9.0",
+      "ref": "systemboost:SystemBoost@0.9.1",
       "dependsOn": [
         "pkg:nuget/Avalonia.Desktop@11.2.3",
         "pkg:nuget/Avalonia.Themes.Fluent@11.2.3",

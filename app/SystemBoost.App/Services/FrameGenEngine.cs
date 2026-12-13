@@ -30,7 +30,21 @@ public sealed record GpuItem(string Value, string Name, bool Integrated)
 }
 
 public sealed record FrameGenOptions(string Mode, int MaxMultiplier, string Quality, bool Upscale,
-                                     double Sharpness, string GenGpu, string Capture, int TargetFps);
+                                     double Sharpness, string GenGpu, string Capture, int TargetFps)
+{
+    /// These options as far as the plan allows them (FgPlan: the multiplier, auto's ceiling, the quality preset and the
+    /// generating GPU), and the gate that brought the mode, quality or GPU down (null: nothing of those).
+    public (FrameGenOptions Options, PremiumFeature? Cut) FitTo(PlanTier t)
+    {
+        var cut = FgPlan.Missing(Mode, MaxMultiplier, Quality, GenGpu, t);
+        var max = FgPlan.FitMaxMul(MaxMultiplier, t);
+        if (cut == null && max == MaxMultiplier) return (this, null);
+        return (this with
+        {
+            Mode = FgPlan.FitMode(Mode, t), MaxMultiplier = max, Quality = FgPlan.FitQuality(Quality, t), GenGpu = FgPlan.FitGenGpu(GenGpu, t),
+        }, cut);
+    }
+}
 
 public sealed record FrameGenStats(double SrcFps, double OutFps, double Multiplier, double RefreshHz,
                                    double DelayMs, double AddedLatencyMs, double GenMs, double AnalyzeMs,
@@ -109,6 +123,10 @@ public sealed class FrameGenEngine : IDisposable
     /// GameCompatBlockedException and nothing starts. There is no way to start the engine on a window around it.
     public void Start(GameWindow window, FrameGenOptions o, bool measure = false)
     {
+        // the plan in force, whoever asks (the page, the measurement, a saved or applied choice): what it lacks is
+        // brought down here, so no caller can start a multiplier, quality preset or GPU the plan does not open
+        var (fitted, cut) = o.FitTo(License.Tier);
+        o = fitted;
         // each feature of the run is judged on its own (frame generation, upscaling, capture); switching the
         // multiplier on later is judged again in SetMode
         var request = GameCompat.EngineRequest.ForRun(o.Mode, o.Upscale, Platform.IsWindows ? o.Capture : "wgc");
@@ -174,7 +192,12 @@ public sealed class FrameGenEngine : IDisposable
         // protection mode while it runs: an anti-cheat that appears, or a list that changed, ends the run at once
         _compatWatch = new Timer(_ => CompatWatch(p, target, measure), null,
                                  GameCompat.GameCompatGuard.WatchSeconds * 1000, GameCompat.GameCompatGuard.WatchSeconds * 1000);
+        if (cut is { } lacking) Dispatcher.UIThread.Post(() => PlanLimited?.Invoke(FgPlan.LockedText(lacking)));
     }
+
+    /// Start brought a value down to the plan, or SetMode refused a multiplier the plan does not open: the line to
+    /// show (Start: on the UI thread, after it returned; SetMode: on the caller's thread).
+    public event Action<string>? PlanLimited;
 
     /// The run was stopped by protection mode (GameCompatGuard): the reason, before Exited, on the UI thread.
     public event Action<string>? CompatStopped;
@@ -277,6 +300,7 @@ public sealed class FrameGenEngine : IDisposable
     /// mode for frame generation before the multiplier is switched on; refused, nothing is sent.
     public void SetMode(string mode)
     {
+        if (FgPlan.NeedOfMode(mode) is { } need && !License.Allowed(need)) { PlanLimited?.Invoke(FgPlan.LockedText(need)); return; }
         if (_runRequest is { FrameGeneration: false } run && _runTarget is { } target &&
             !string.Equals(mode, "off", StringComparison.OrdinalIgnoreCase))
         {

@@ -47,6 +47,7 @@ internal static class Program
         Console.OutputEncoding = System.Text.Encoding.UTF8;
         if (args.Length > 0 && args[0] is "--markdown" or "markdown") { Console.Write(PlanTests.Markdown()); return 0; }
         PlanTests.Run();
+        FgPlanTests.Run();
         HelperTests.Run();
         SupportTests.Run();
         Console.WriteLine($"{T.Passed} passed, {T.Failed} failed");

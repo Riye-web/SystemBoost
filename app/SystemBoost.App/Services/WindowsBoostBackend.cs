@@ -120,6 +120,36 @@ public sealed partial class WindowsBoostBackend : IBoostBackend, IGameLimiter, I
         GameCompat.GameCompatGuard.DbChanged += OnCompatList;
     }
 
+    // ------------------------------------------------------------ what the plan in force no longer opens
+    /// The paid switches of boost-state.json, and the overclock / power limit in force, held to the plan in force now:
+    /// saved by an earlier paid session or another key, or on while the key ran out, was stopped or taken off. A switch
+    /// the plan lacks goes off through its own off path; gpu.oc goes back only while the administrator helper runs (no
+    /// prompt from here: without it the helper already put the card back as it ended, and the next start does the rest).
+    /// At start and every tick.
+    private async Task DropUnpaidAsync()
+    {
+        foreach (var id in _s.Enabled.Where(id => PaidGate(id) is { } f && !License.Allowed(f)).ToList())
+        {
+            var r = await RevertCoreAsync(id);
+            _s.Enabled.Remove(id);
+            Log($"{BoostCatalog.All.First(f => f.Id == id).Title}: 지금 플랜에 없는 기능이라 껐어요 ({r})");
+            Save();
+            Publish();
+        }
+        if (Has("gpu.oc") && !License.Allowed(PremiumFeature.Overclock) && _helper.Running)
+        {
+            var r = await RevertCoreAsync("gpu.oc");
+            var line = $"{BoostCatalog.All.First(f => f.Id == "gpu.oc").Title}: 지금 플랜에 없는 기능이라 원래대로 돌렸어요 ({r})";
+            Log(line);
+            Notice?.Invoke(line);
+            Save();
+            Publish();
+        }
+    }
+
+    /// The plan gate of a switch (BoostCatalog), null for a switch every plan has.
+    internal static PremiumFeature? PaidGate(string id) => BoostCatalog.All.FirstOrDefault(f => f.Id == id)?.Needs;
+
     // ------------------------------------------------------------ per-game settings of a game that is blocked now
     private volatile bool _blockedDue = true;   // looked at once after the start and after every new list
     private bool _blockedTold;
@@ -255,7 +285,7 @@ public sealed partial class WindowsBoostBackend : IBoostBackend, IGameLimiter, I
         if (_s.Enabled.Except(_s.OneClickOwned).Any(id => id is "ram.standby" or "sys.focus" or "net.monitor" or GameProfileId))
             await _helper.EnsureAsync();
         await _gate.WaitAsync();
-        try { await RecoverAsync(); await MovePriorityDownAsync(); Save(); }
+        try { await RecoverAsync(); await DropUnpaidAsync(); await MovePriorityDownAsync(); Save(); }
         catch (Exception e) { Log("복구하지 못했어요: " + e.Message); }
         finally { _gate.Release(); }
         Publish();
@@ -1022,6 +1052,7 @@ public sealed partial class WindowsBoostBackend : IBoostBackend, IGameLimiter, I
         await Nvidia.WatchTuningAsync();   // WatchGpuAsync, as before
         await Amd.WatchTuningAsync();
         await PutBackBlockedAsync();
+        await DropUnpaidAsync();
         if (_s.Enabled.Count == 0 && !_s.OneClick && !_gameRunning && !_streaming && _raised.Count == 0) return;
         var names = ProcessNames();
         var game = RunningGames(names);

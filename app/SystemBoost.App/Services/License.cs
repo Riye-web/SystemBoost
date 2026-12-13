@@ -78,20 +78,63 @@ public static class License
         _loaded = true;
         // Read also when it has run out (Info is then the key that was here; IsPremium and the rest check the end date):
         // a card subscription key renews from there, and support shows which key this PC had.
-        try { if (File.Exists(KeyFile)) _info = Verify(File.ReadAllText(KeyFile).Trim(), out _, allowExpired: true); }
+        try
+        {
+            if (File.Exists(KeyFile) && File.ReadAllText(KeyFile).Trim() is { Length: > 0 } raw)
+                _info = KnownStopped(raw) ? null : Verify(raw, out _, allowExpired: true);   // a stopped key put back: Free
+        }
         catch (Exception) { _info = null; }
     }
+
+    // ---------------------------------------------------------- keys the server called stopped (revoked) on this PC
+    // Their ids (no key text): a stopped key copied back into license.key, typed in again or delivered again opens
+    // nothing, also offline. Only the server takes one off the list again (RegisterTypedAsync asks it).
+    private static string StoppedKeysFile => Path.Combine(Platform.DataDir, "stopped-keys.txt");
+
+    private static System.Collections.Generic.HashSet<string> StoppedIds()
+    {
+        try
+        {
+            return File.Exists(StoppedKeysFile)
+                ? File.ReadAllLines(StoppedKeysFile).Select(l => l.Trim()).Where(l => l.Length == 16).ToHashSet()
+                : new();
+        }
+        catch (Exception) { return new(); }
+    }
+
+    internal static bool KnownStopped(string key)
+    {
+        var ids = StoppedIds();
+        return ids.Count > 0 && KeyIds(key).Any(ids.Contains);
+    }
+
+    private static void RememberStopped(string key, bool stopped)
+    {
+        try
+        {
+            var ids = StoppedIds();
+            var mine = KeyIds(key);
+            bool changed = stopped ? mine.Count(ids.Add) > 0 : mine.Count(ids.Remove) > 0;
+            if (changed) File.WriteAllLines(StoppedKeysFile, ids.TakeLast(200));
+        }
+        catch (Exception) { }
+    }
+
+    public const string StoppedKeyText = "판매자가 사용을 중지한 키예요. 이 키로는 유료 기능이 열리지 않아요. 궁금한 점은 공식 디스코드나 고객센터 '문의하기'로 알려 주세요.";
 
     /// Checks and stores a key. Returns null on success, else a message.
     public static string? Activate(string key, string how = "key")
     {
         key = Canonical(key);   // the server's spelling, so the revocation check asks about the key that was issued
+        if (KnownStopped(key)) return StoppedKeyText;
         var info = Verify(key, out var error);
         if (info == null) return error;
         File.WriteAllText(KeyFile, key);
         try { File.WriteAllText(HowFile, how); }
         catch (Exception) { }   // only the wording on the account page depends on it
         _info = info; _loaded = true;
+        _lastRevocationCheck = DateTime.MinValue;   // a new key is asked about at once, not up to 20 hours later
+        if (System.Threading.Volatile.Read(ref _checksStarted) == 1) _ = System.Threading.Tasks.Task.Run(() => RenewIfNeededAsync());
         RaiseChanged();
         return null;
     }
@@ -422,6 +465,12 @@ public static class License
         var typed = Inspect(one, out var error);
         if (typed == null) return new(error.Length > 0 ? error : "키를 붙여 넣어 주세요");
         var key = typed.Key;
+        // a key this PC was told is stopped: only the server can say it runs again
+        if (KnownStopped(key))
+        {
+            if (await StoppedNowAsync(key) is not false) return new(StoppedKeyText);
+            RememberStopped(key, stopped: false);
+        }
         if (typed.Info.Expires is DateTime end && end < DateTime.UtcNow)
         {
             if (typed.Info.Sub == null) return new("기간이 끝난 키예요. '★ 플랜'에서 새로 구매하세요");
@@ -432,6 +481,23 @@ public static class License
         }
         if (!confirmed && WouldReplace(key) is { } lose) return new(null, AskText(lose));
         return new(Activate(key));
+    }
+
+    /// The server's word on a key: true stopped, false not, null no answer (offline, an answer that is not the server's).
+    private static async System.Threading.Tasks.Task<bool?> StoppedNowAsync(string key)
+    {
+        if (!ServerConfigured) return null;
+        try
+        {
+            foreach (var id in KeyIds(key))
+            {
+                using var doc = JsonDocument.Parse(await Http.GetStringAsync($"{ServerUrl}/check?id={id}"));
+                if (doc.RootElement.ValueKind != JsonValueKind.Object || !doc.RootElement.TryGetProperty("revoked", out _)) return null;
+                if (LicenseKey.Revoked(doc.RootElement)) return true;
+            }
+            return false;
+        }
+        catch (Exception) { return null; }
     }
 
     /// The subscription's current key for the holder of one of its keys (also an expired one), or null.
@@ -800,6 +866,7 @@ public static class License
                         using var doc = JsonDocument.Parse(await Http.GetStringAsync($"{ServerUrl}/check?id={id}"));
                         if (LicenseKey.Revoked(doc.RootElement))
                         {
+                            RememberStopped(current, stopped: true);
                             Notice = KeyStopped.Message(subscription: Info?.Sub != null);
                             Deactivate();
                             return;

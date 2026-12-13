@@ -134,7 +134,47 @@ public sealed class FrameGenViewModel : ViewModelBase, IDisposable
         return decision.Allowed ? null : decision.Reason;
     }
     private GpuItem? _selectedGpu;
-    public GpuItem? SelectedGpu { get => _selectedGpu; set => Set(ref _selectedGpu, value); }
+    /// The generating GPU. Another GPU than the display's is dual GPU: refused without it (FgPlan), whoever sets it.
+    public GpuItem? SelectedGpu
+    {
+        get => _selectedGpu;
+        set
+        {
+            if (value != null && !FgPlan.GenGpuAllowed(value.Value, License.Tier)) { Refuse(PremiumFeature.DualGpu, nameof(SelectedGpu)); return; }
+            Set(ref _selectedGpu, value);
+        }
+    }
+
+    // ---- the plan (FgPlan): every setter below asks it, and so do the start and a timer while it runs ----------------
+    /// A value the plan does not open: nothing changes, the page is told why and shows the value it had.
+    private void Refuse(PremiumFeature f, string property)
+    {
+        Status = FgPlan.LockedText(f);
+        Dispatcher.UIThread.Post(() => Raise(property));   // after the control's own write, so it snaps back
+    }
+
+    /// Holds the multiplier, auto's ceiling, the quality preset and the generating GPU to the plan in force now: values
+    /// chosen with another key, or before the key ran out, was stopped or taken off. A run goes on with the fitted
+    /// multiplier; a quality preset or GPU it lacks needs a new start. True when something changed.
+    public bool EnforcePlan()
+    {
+        var t = License.Tier;
+        var mode = FgPlan.FitMode(_mode, t);
+        var max = FgPlan.FitMaxMul(_maxMul, t);
+        var quality = FgPlan.FitQuality(_quality, t);
+        var gpu = _selectedGpu is { } g && !FgPlan.GenGpuAllowed(g.Value, t) ? Gpus.FirstOrDefault(x => x.Value == FgPlan.SameGpu) ?? new GpuItem(FgPlan.SameGpu, "화면 GPU (기본)", false) : _selectedGpu;
+        if (_beforeDlss.Mode != null)
+            _beforeDlss = (FgPlan.FitMode(_beforeDlss.Mode, t), FgPlan.FitMaxMul(_beforeDlss.MaxMul, t), FgPlan.FitQuality(_beforeDlss.Quality, t));
+        if (mode == _mode && max == _maxMul && quality == _quality && ReferenceEquals(gpu, _selectedGpu)) return false;
+        bool restart = Running && (quality != _quality || !ReferenceEquals(gpu, _selectedGpu));
+        MaxMul = max;
+        Quality = quality;
+        SelectedGpu = gpu;
+        Mode = mode;   // a run gets the new multiplier at once
+        Status = FgPlan.FittedText(t);
+        if (restart) Restart();
+        return true;
+    }
 
     // What the plan may start with: the page opens here, and its 기본값 button comes back here.
     public static string DefaultMode => License.IsPremium ? "auto" : "x2";
@@ -146,6 +186,7 @@ public sealed class FrameGenViewModel : ViewModelBase, IDisposable
         get => _mode;
         set
         {
+            if (FgPlan.NeedOfMode(value) is { } need && !License.Allowed(need)) { Refuse(need, nameof(Mode)); return; }
             bool changed = Set(ref _mode, value);
             if (Running && (changed || _fitStopped))   // the same button starts it again
             {
@@ -173,9 +214,30 @@ public sealed class FrameGenViewModel : ViewModelBase, IDisposable
         set { if (Set(ref _targetFps, value) && Running) _engine.SetTarget(value); }
     }
     private int _maxMul = DefaultMaxMul;
-    public int MaxMul { get => _maxMul; set => Set(ref _maxMul, value); }
+    public int MaxMul
+    {
+        get => _maxMul;
+        set
+        {
+            var t = License.Tier;
+            if (!FgPlan.MaxMulAllowed(value, t))
+            {
+                Refuse(PlanRules.Allowed(PremiumFeature.AutoAndHighMultiplier, t) ? PremiumFeature.UltraMultiplier : PremiumFeature.AutoAndHighMultiplier, nameof(MaxMul));
+                return;
+            }
+            Set(ref _maxMul, value);
+        }
+    }
     private string _quality = "balanced";
-    public string Quality { get => _quality; set => Set(ref _quality, value); }
+    public string Quality
+    {
+        get => _quality;
+        set
+        {
+            if (!FgPlan.QualityAllowed(value, License.Tier)) { Refuse(PremiumFeature.QualityMode, nameof(Quality)); return; }
+            Set(ref _quality, value);
+        }
+    }
     private bool _upscale;
     public bool Upscale { get => _upscale; set { if (Set(ref _upscale, value)) _ = UpdateCompatAsync(); } }
     private double _sharpness = 0.5;
@@ -277,6 +339,7 @@ public sealed class FrameGenViewModel : ViewModelBase, IDisposable
         {
             if (!Set(ref _dlssMode, value)) return;
             if (value) _beforeDlss = (Mode, MaxMul, Quality);
+            else EnforcePlan();   // fits what goes back to the plan in force now
             var (mode, max, quality) = value ? ("x2", 2, "low") : _beforeDlss;
             _dlssResting = false;
             Mode = mode; MaxMul = max; Quality = quality;
@@ -421,6 +484,7 @@ public sealed class FrameGenViewModel : ViewModelBase, IDisposable
 
     private void ClearStaleStats()
     {
+        EnforcePlan();   // a key that runs out or is stopped while it runs: no event comes for the end date
         if (Environment.TickCount64 - _lastStats < StatsGapMs) return;
         SrcFps = OutFps = Multiplier = Latency = GenMs = AnalyzeMs = Late = Transfer = "—";
         Generating = false;
@@ -430,6 +494,8 @@ public sealed class FrameGenViewModel : ViewModelBase, IDisposable
     public FrameGenViewModel()
     {
         if (SavedChoice is { } saved) (_mode, _maxMul, _quality) = FgChoiceRules.Fit(saved, Allowance);
+        License.Changed += OnLicenseChanged;
+        _engine.PlanLimited += line => Status = line;
         if (Platform.IsWindows) _ = RestoreLimitAtStartAsync();
         _engine.Stats += OnStats;
         _engine.Stalled += () => Status = "오류: " + StalledText;
@@ -554,6 +620,7 @@ public sealed class FrameGenViewModel : ViewModelBase, IDisposable
         if (Running) { _engine.Stop(); return; }
         if (Services.Measure.MeasureRunner.Busy) { Status = "'실제 게임 측정'이 돌고 있어요. 측정이 끝난 뒤 시작해 주세요"; return; }
         if (SelectedWindow == null) { Status = "게임 창을 먼저 고르세요"; return; }
+        EnforcePlan();   // values from before a plan change; the engine checks the plan again as it starts
         var o = new FrameGenOptions(Mode, MaxMul, Quality, Upscale, Sharpness, SelectedGpu?.Value ?? "same", Capture, TargetFps);
         try
         {
@@ -634,8 +701,12 @@ public sealed class FrameGenViewModel : ViewModelBase, IDisposable
         SaveSessions();
     }
 
+    // A key registered, renewed, stopped or taken off (License raises it on the UI thread).
+    private void OnLicenseChanged() => EnforcePlan();
+
     public void Dispose()
     {
+        License.Changed -= OnLicenseChanged;
         _statsWatch.Stop();
         _engine.Dispose();
     }

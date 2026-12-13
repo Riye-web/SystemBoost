@@ -67,6 +67,14 @@ public sealed class PcCheckRunner
         return null;
     }
 
+    /// Null when the chosen recommendations may be applied now, otherwise the line to show. Undo is open in every plan.
+    public string? CannotApply()
+    {
+        if (!License.Allowed(PremiumFeature.PcCheck)) return NotUltra;
+        if (_running || _applying) return Busy;
+        return null;
+    }
+
     /// About a minute. testPower: also the power-limit test (desktop NVIDIA only; asks the overclocking notice and the
     /// administrator prompt first). Saved (data\pc-check.json) before it returns.
     public async Task<PcCheckReport> RunAsync(Window owner, bool testPower, Action<string> progress, CancellationToken ct)
@@ -267,7 +275,8 @@ public sealed class PcCheckRunner
     /// A GPU result asks for '유지' within the confirm time (WindowsBoostBackend.GpuConfirmLeft / KeepGpuAsync).
     public async Task<IReadOnlyList<ApplyResult>> ApplyAsync(Window owner, IReadOnlyList<Recommendation> chosen)
     {
-        if (_running || _applying) return new[] { new ApplyResult("", false, Busy) };
+        // a report kept from an Ultra session (or another PC) is not a way around the plan: applying is PC 맞춤 추천 too
+        if (CannotApply() is { } why) return new[] { new ApplyResult("", false, why) };
         _applying = true;
         try { return await ApplyCoreAsync(owner, chosen); }
         finally { _applying = false; }

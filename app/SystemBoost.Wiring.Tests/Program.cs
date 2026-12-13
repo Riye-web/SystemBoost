@@ -105,6 +105,7 @@ internal static class Tests
         InstallStandIn();
 
         Engine();
+        Plans();
         Boosts();
         Licence();
 
@@ -181,6 +182,7 @@ internal static class Tests
         Test("engine: with nothing against it the engine starts on the window, with the chosen mode", () =>
         {
             using var e = Fresh();
+            Key("premium");   // x3 below is a Pro multiplier
             Check(!Refused(e, "x2"), "start was refused");
             Check(Wait(() => Lines().Any(l => l.StartsWith("start "))), "the stand-in started");
             var start = Lines().First(l => l.StartsWith("start "));
@@ -188,6 +190,7 @@ internal static class Tests
             e.SetMode("x3");
             Check(Wait(() => Lines().Contains("told mode x3")), "mode changes reach it");
             Ended(e);
+            Key(null);
         });
         Test("engine: a block by protection mode starts nothing", () =>
         {
@@ -248,6 +251,201 @@ internal static class Tests
         BlockInList(null);
         SwitchOff();
         DestroyWindow(hwnd);
+    }
+
+    // ---------------------------------------------------------------- the plan at the point of use
+    private static void LicenceField(string name, object? v) =>
+        (typeof(License).GetField(name, BindingFlags.NonPublic | BindingFlags.Static) ?? throw new Exception("License has no " + name)).SetValue(null, v);
+
+    /// The key License holds, as if read from license.key (null: none, the Free plan). The shop's signature is not
+    /// made here: the plan rules only read what a verified key says.
+    private static void Key(string? plan, DateTime? expires = null)
+    {
+        LicenceField("_loaded", true);
+        LicenceField("_info", plan == null ? null : new LicenseInfo(plan, "a@b.c", expires ?? DateTime.UtcNow.AddDays(30), "test"));
+    }
+
+    private static readonly string[] AllModes = { "off", "auto", "x2", "x3", "x4", "x6", "x8" };
+
+    private static void Plans()
+    {
+        var hwnd = CreateWindowExW(0, "STATIC", "SystemBoost.Wiring.Tests", 0x80000000, 0, 0, 10, 10, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+        Check(hwnd != IntPtr.Zero, "a window to point the engine at");
+        var window = new GameWindow((ulong)hwnd, "", "SystemBoost.Wiring.Tests", 640, 360);
+        var paid = new FrameGenOptions("x8", 8, "quality", false, 0.5, "1", "wgc", 0);
+
+        // the engine's command line for these options under the key in force
+        string StartLine(FrameGenOptions o)
+        {
+            BlockInList(null);
+            SwitchOff();
+            File.Delete(LogFile);
+            using var e = new FrameGenEngine();
+            e.Start(window, o);
+            Check(Wait(() => Lines().Any(l => l.StartsWith("start "))), "the stand-in started");
+            var line = Lines().First(l => l.StartsWith("start "));
+            e.Stop();
+            Check(Wait(() => Lines().Contains("end")), "the stand-in ended");
+            return line;
+        }
+        // what SetMode passed on to a running engine, mode by mode
+        List<string> ModesTold()
+        {
+            BlockInList(null);
+            SwitchOff();
+            File.Delete(LogFile);
+            using var e = new FrameGenEngine();
+            e.Start(window, new FrameGenOptions("x2", 2, "balanced", false, 0.5, "same", "wgc", 0));
+            Check(Wait(() => Lines().Any(l => l.StartsWith("start "))), "the stand-in started");
+            foreach (var m in AllModes) e.SetMode(m);
+            e.SetSharpness(0.25);   // after every mode: once it is there, the modes sent before it are too
+            Check(Wait(() => Lines().Any(l => l.StartsWith("told sharp"))), "the stand-in hears commands");
+            var told = Lines().Where(l => l.StartsWith("told mode ")).Select(l => l["told mode ".Length..]).ToList();
+            e.Stop();
+            Check(Wait(() => Lines().Contains("end")), "the stand-in ended");
+            return told;
+        }
+        void Args(string line, string mode, int max, string quality, string gpu)
+        {
+            foreach (var part in new[] { $"--mode {mode} ", $"--max-mul {max} ", $"--quality {quality} ", $"--gen-gpu {gpu}" })
+                Check(line.Contains(part), $"expected '{part.Trim()}' in: {line}");
+        }
+
+        try
+        {
+            foreach (var (what, plan, expires) in new (string, string?, DateTime?)[]
+                     {
+                         ("no key", null, null), ("an Ultra key that ran out", "ultra", DateTime.UtcNow.AddDays(-1)),
+                         ("a Biz key that ran out a minute ago", "biz", DateTime.UtcNow.AddMinutes(-1)),
+                     })
+                Test($"plan: Free ({what}) starts the engine at x2, display GPU, no quality preset, whatever it is asked for", () =>
+                {
+                    Key(plan, expires);
+                    Check(License.Tier == PlanTier.Free, "the plan is " + License.Tier);
+                    foreach (PremiumFeature f in Enum.GetValues<PremiumFeature>()) Check(!License.Allowed(f), f + " is open");
+                    Args(StartLine(paid), "x2", 2, "balanced", "same");
+                    foreach (var m in new[] { "auto", "x3", "x4", "x6", "x8" })
+                        Check(StartLine(paid with { Mode = m, Quality = "balanced", GenGpu = "same" }).Contains("--mode x2 "), m + " started on Free");
+                    Check(StartLine(paid with { Mode = "x2", Quality = "balanced", GenGpu = "igpu" }).Contains("--gen-gpu same"), "igpu started on Free");
+                });
+            Test("plan: Free switches a running engine to no multiplier above x2 (auto, x3, x4, x6, x8 are not sent)", () =>
+            {
+                Key(null);
+                var told = ModesTold();
+                Check(told.SequenceEqual(new[] { "off", "x2" }), "sent: " + string.Join(",", told));
+            });
+            Test("plan: Pro gets auto, x3, x4 and quality, not x6, x8 or another GPU", () =>
+            {
+                Key("premium");
+                Check(License.Tier == PlanTier.Pro, "the plan is " + License.Tier);
+                Args(StartLine(paid), "x4", 4, "quality", "same");
+                Args(StartLine(paid with { Mode = "x4", MaxMultiplier = 4, GenGpu = "same" }), "x4", 4, "quality", "same");
+                Args(StartLine(paid with { Mode = "auto", MaxMultiplier = 4, GenGpu = "same" }), "auto", 4, "quality", "same");
+                var told = ModesTold();
+                Check(told.SequenceEqual(new[] { "off", "auto", "x2", "x3", "x4" }), "sent: " + string.Join(",", told));
+            });
+            foreach (var plan in new[] { "ultra", "biz" })
+                Test($"plan: {plan} gets every multiplier, quality and dual GPU unchanged", () =>
+                {
+                    Key(plan);
+                    Args(StartLine(paid), "x8", 8, "quality", "1");
+                    var told = ModesTold();
+                    Check(told.SequenceEqual(AllModes), "sent: " + string.Join(",", told));
+                });
+
+            Test("plan: the frame generation page's values refuse what the plan lacks, whoever sets them", () =>
+            {
+                Key(null);
+                using var vm = new SystemBoost.App.ViewModels.FrameGenViewModel();
+                Dispatcher.UIThread.RunJobs();
+                Check(vm.Mode == "x2" && vm.MaxMul == 2, $"Free starts at {vm.Mode} / {vm.MaxMul}");
+                foreach (var m in new[] { "auto", "x3", "x4", "x6", "x8" }) { vm.Mode = m; Check(vm.Mode == "x2", m + " was taken: " + vm.Mode); }
+                vm.MaxMul = 8; Check(vm.MaxMul == 2, "auto's ceiling 8 was taken");
+                vm.Quality = "quality"; Check(vm.Quality != "quality", "the quality preset was taken");
+                vm.SelectedGpu = new GpuItem("1", "GPU", false); Check(vm.SelectedGpu?.Value is null or "same", "a second GPU was taken");
+                vm.SelectedGpu = new GpuItem("igpu", "내장 그래픽 자동 선택", true); Check(vm.SelectedGpu?.Value is null or "same", "igpu was taken");
+                vm.Mode = "off"; Check(vm.Mode == "off", "off is every plan's");
+                vm.Mode = "x2"; Check(vm.Mode == "x2", "x2 is every plan's");
+            });
+            foreach (var (what, drop) in new (string, Action)[]
+                     {
+                         ("taken off", () => License.Deactivate()),
+                         ("run out while the app runs", () => Key("ultra", DateTime.UtcNow.AddSeconds(-1))),
+                     })
+                Test($"plan: values an Ultra key opened come down to Free once the key is {what}", () =>
+                {
+                    Key("ultra");
+                    using var vm = new SystemBoost.App.ViewModels.FrameGenViewModel();
+                    Dispatcher.UIThread.RunJobs();
+                    vm.SelectedGpu = new GpuItem("1", "GPU", false);
+                    vm.Mode = "x8"; vm.MaxMul = 8; vm.Quality = "quality";
+                    Check(vm.Mode == "x8" && vm.MaxMul == 8 && vm.Quality == "quality" && vm.SelectedGpu?.Value == "1", "Ultra may choose them");
+                    vm.DlssMode = true;   // what the DLSS switch puts back later is held to the plan too
+                    drop();
+                    Dispatcher.UIThread.RunJobs();
+                    // a key that runs out raises nothing: the start (and the timer while it runs) ask the plan again
+                    var enforce = typeof(SystemBoost.App.ViewModels.FrameGenViewModel).GetMethod("EnforcePlan");
+                    if (enforce != null) enforce.Invoke(vm, null);
+                    vm.DlssMode = false;
+                    Dispatcher.UIThread.RunJobs();
+                    Check(License.Tier == PlanTier.Free, "the plan is " + License.Tier);
+                    Check(vm.Mode == "x2" && vm.MaxMul == 2 && vm.Quality != "quality" && vm.SelectedGpu?.Value is null or "same",
+                          $"still {vm.Mode} / {vm.MaxMul} / {vm.Quality} / {vm.SelectedGpu?.Value}");
+                });
+            Test("plan: a saved choice from a paid session (fg-choice.json) opens nothing on Free", () =>
+            {
+                Key(null);
+                var file = Path.Combine(Platform.DataDir, SystemBoost.App.Services.PcCheck.PcCheckStore.FgChoiceFile);
+                SystemBoost.App.Services.PcCheck.PcCheckStore.SaveFgChoice(file, new SystemBoost.App.Services.PcCheck.FgChoice("x8", 8, "quality"));
+                try
+                {
+                    using var vm = new SystemBoost.App.ViewModels.FrameGenViewModel();
+                    Check(vm.Mode == "x2" && vm.MaxMul == 2 && vm.Quality == "balanced", $"{vm.Mode} / {vm.MaxMul} / {vm.Quality}");
+                }
+                finally { File.Delete(file); }
+            });
+            Test("plan: PC 맞춤 추천 applies nothing without Ultra (a report kept from an Ultra session included)", () =>
+            {
+                foreach (var plan in new[] { null, "premium" })
+                {
+                    Key(plan);
+                    using var vm = new SystemBoost.App.ViewModels.FrameGenViewModel();
+                    var runner = new SystemBoost.App.Services.PcCheck.PcCheckRunner(new WindowsBoostBackend(), vm);
+                    Check(runner.CannotStart() == SystemBoost.App.Services.PcCheck.PcCheckRunner.NotUltra, "the check starts on " + License.Tier);
+                    var results = runner.ApplyAsync(null!, Array.Empty<SystemBoost.App.Services.PcCheck.Recommendation>()).Result;
+                    Check(results.Count == 1 && !results[0].Ok && results[0].Text == SystemBoost.App.Services.PcCheck.PcCheckRunner.NotUltra,
+                          $"apply on {License.Tier}: " + string.Join(" / ", results.Select(r => r.Text)));
+                }
+            });
+            Test("plan: paid switches saved by a paid session go off on Free (per-game profiles, stream and work mode)", () =>
+            {
+                Key(null);
+                var backend = new WindowsBoostBackend();
+                var state = typeof(WindowsBoostBackend).GetField("_s", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(backend)!;
+                var enabled = (List<string>)state.GetType().GetProperty("Enabled")!.GetValue(state)!;
+                enabled.Clear();
+                enabled.AddRange(new[] { "boost.profiles", "biz.stream", "biz.work", "ram.workingset" });
+                var drop = typeof(WindowsBoostBackend).GetMethod("DropUnpaidAsync", BindingFlags.NonPublic | BindingFlags.Instance)
+                           ?? throw new Exception("WindowsBoostBackend does not hold its saved switches to the plan");
+                ((Task)drop.Invoke(backend, null)!).Wait();
+                Check(enabled.SequenceEqual(new[] { "ram.workingset" }), "left on: " + string.Join(",", enabled));
+                foreach (var id in new[] { "boost.profiles", "biz.stream", "biz.work" })
+                    Check(!backend.IsAppliedAsync(id).Result, id + " shows on");
+                Key("biz");
+                enabled.AddRange(new[] { "boost.profiles", "biz.stream", "biz.work" });
+                ((Task)drop.Invoke(backend, null)!).Wait();
+                Check(enabled.Count == 4, "Biz lost a switch: " + string.Join(",", enabled));
+                enabled.Clear();
+            });
+        }
+        finally
+        {
+            Key(null);
+            File.Delete(Path.Combine(Platform.DataDir, "license.key"));
+            BlockInList(null);
+            SwitchOff();
+            DestroyWindow(hwnd);
+        }
     }
 
     // ---------------------------------------------------------------- what the boosts must not touch
@@ -347,7 +545,24 @@ internal static class Tests
                 Check(server.Asked.Any(a => a.StartsWith("/check?id=")), "the server was not asked");
                 Check(File.Exists(file) != gone, gone ? "a revoked key is still here" : "the key was taken away");
                 if (gone) Check(License.Notice is { Length: > 0 }, "no reason given");
+                if (gone) Check(License.Tier == PlanTier.Free, "the plan is " + License.Tier);
             });
+        Test("licence: a stopped key put back, typed or delivered again opens nothing, also offline", () =>
+        {
+            var key = ForeignKey("ultra");
+            File.WriteAllText(file, key);
+            Field("_lastRevocationCheck", DateTime.MinValue);
+            server.Answer = _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"revoked\":true}") };
+            License.RenewIfNeededAsync().Wait();
+            Check(!File.Exists(file), "the stopped key is still here");
+            server.Answer = _ => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);   // offline from here
+            var known = typeof(License).GetMethod("KnownStopped", BindingFlags.NonPublic | BindingFlags.Static)
+                        ?? throw new Exception("License keeps no record of stopped keys");
+            Check((bool)known.Invoke(null, new object[] { key })!, "this PC forgot the key was stopped");
+            var text = (string)typeof(License).GetField("StoppedKeyText")!.GetValue(null)!;
+            Check(License.Activate(key) == text, "registering it again was not refused as stopped");
+            Check(License.Tier == PlanTier.Free && !File.Exists(file), "it was registered");
+        });
         File.Delete(file);
     }
 
