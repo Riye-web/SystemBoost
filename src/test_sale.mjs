@@ -86,6 +86,33 @@ try {
     if (!who || !Object.keys(who).length) assert.ok(await ev(`!document.querySelector("[data-seller-missing]").hidden`), "says the details are missing");
   }
   seller = SELLER;
+  // ---- 계좌이체: "bank" in products[plan].methods and in /status methods.bank, both (the server counts it as "manual")
+  const BANK_TEXT = "앱에서 로그인하고 계좌이체를 고르면 입금할 계좌, 금액, 입금자명 코드를 알려 드려요. 48시간 안에 그대로 입금하면 판매자가 확인하고 키를 보내요. 자동으로 다시 결제되지 않아요.";
+  const withBank = (st, plans, ...rest) => {   // no third argument: methods.bank = plans; undefined: none at all
+    const orders = rest.length ? rest[0] : plans;
+    const c = structuredClone(st);
+    for (const p of plans) { const x = c.state.products[p]; if (!x.methods.includes("bank")) x.methods.push("bank"); x.buy = true; }
+    if (c.state.code === "free") c.state.code = "manual";
+    if (orders !== undefined) c.methods.bank = orders;
+    return c;
+  };
+  const words = () => ev(`document.querySelector("#sale-state p").textContent`);
+  g = await see("계좌이체 가능: only where the plan and methods.bank both say so", send(withBank(state({}), ["monthly", "yearly"], ["yearly", "ultra_yearly"])), { title: "계좌이체 가능", code: "bank", open: ["yearly"] });
+  assert.equal(g.says.yearly, "계좌이체"); assert.equal(g.says.monthly, "지금은 살 수 없어요"); assert.equal(g.says.ultra_yearly, "지금은 살 수 없어요");
+  assert.equal(await words(), BANK_TEXT, "the bank transfer steps");
+  await see("an older /status without methods.bank: 계좌이체 stays closed", send(withBank(state({}), ["yearly"], undefined)), { title: "지금은 살 수 없어요", code: "closed", open: [] });
+  await see("methods.bank not a list: closed", send(withBank(state({}), ["yearly"], "yearly")), { code: "closed", open: [] });
+  await see("methods.bank alone, the plan does not say bank: closed", send({ ...state({}), methods: { card: [], manual: [], bank: ALL } }), { code: "free", open: [] });
+  g = await see("계좌이체 next to a payment link: both named, the bank text", send(withBank(state({}, { manual: ["yearly"] }), ["yearly", "monthly"])), { title: "계좌이체 가능", code: "bank", open: ["monthly", "yearly"] });
+  assert.equal(g.says.yearly, "직접 결제 · 계좌이체"); assert.equal(g.says.monthly, "계좌이체"); assert.equal(await words(), BANK_TEXT);
+  g = await see("a payment link only: the manual text stays", send(state({}, { manual: ["yearly"] })), { title: "수동 결제 가능", code: "manual" });
+  assert.match(await words(), /^판매자가 직접 확인하는 결제/);
+  g = await see("계좌이체 next to 정기구독: 정기구독 named first", send(withBank(state({}, { ls: ["monthly"] }), ["monthly"])), { title: "정기구독 가능", code: "subscription", open: ["monthly"] });
+  assert.equal(g.says.monthly, "정기구독 · 계좌이체");
+  await see("계좌이체 while paused: nothing", send((st => { st.state.code = "paused"; return st; })(withBank(state({}), ALL.slice(0, 6)))), { code: "paused", open: [] });
+  seller = { name: "상호" };
+  await see("계좌이체 without the seller's details: closed", send(withBank(state({}), ["yearly"])), { title: "지금은 살 수 없어요", code: "closed", open: [] });
+  seller = SELLER;
   // ---- never assumed
   const good = state({}, { manual: ALL });
   await see("an older server (no state)", send({ sales: "live", methods: { card: [], manual: ["yearly"] } }), safe);
@@ -93,6 +120,7 @@ try {
   await see("not JSON", send("<html>"), safe);
   await see("JSON null", send("null"), safe);
   await see("a state this page does not know", send({ state: { ...good.state, code: "flash_sale" } }), safe);
+  await see("a state named bank: only shown here, never a server code", send({ state: { ...good.state, code: "bank" }, methods: { ...good.methods, bank: ALL } }), safe);
   await see("a state named like a built-in", send({ state: { ...good.state, code: "constructor" } }), safe);
   await see("no products", send({ state: { code: "manual" } }), safe);
   await see("a closed state with products that still say buy", send({ state: { ...good.state, code: "paused" } }), { code: "paused", open: [] });
