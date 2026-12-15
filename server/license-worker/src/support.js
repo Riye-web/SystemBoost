@@ -20,7 +20,7 @@
 //   GET  /help                            the same for people without the app (help_page.js)
 //   GET  /privacy                         the privacy policy (Korean only): privacy_page.js, made by
 //                                         build_privacy.mjs from privacy/privacy.ko.md; its four blanks come from config:support.
-//                                         Before accounts v2 start (ACCOUNTS_V2_FROM): the policy of then (privacy_prev_page.js)
+//                                         Before it is in force (PRIVACY_FROM): the policy of then (privacy_prev_page.js)
 //                                         with a notice of the change, and ?next=1 the new one dated from that start
 //   /admin/api/support*                   dashboard: list, read, reply, status, refund decisions, delete, config,
 //                                         feed (GET /admin/api/support/feed?after=<seq> -> {events, last, more}: the
@@ -63,12 +63,14 @@
 // and anonymous writes also per /48 (LIMITS.anonPer48). The salt is SHA-256 of a fixed label and the server's
 // LICENSE_PRIVATE_KEY secret, so without that secret nobody can hash every IPv4 address back to the counter names.
 // Without the secret (local tests only) the salt is empty.
-import { accountsV2Day, accountsV2Open } from "./accounts_gate.js";
+import { accountsV2Day, accountsV2From, accountsV2Open, privacyDay, privacyFrom, privacyOpen } from "./accounts_gate.js";
 import { isPaySub } from "./pay/util.js";
+import { cleanAccount, dropRefundAccount, getRefundAccount, putRefundAccount } from "./bank.js";
 import { HELP_HTML } from "./help_page.js";
 import { PRIVACY_HTML } from "./privacy_page.js";
 import { PRIVACY_PREV_HTML } from "./privacy_prev_page.js";
 import { PRE, preShown, preUntil } from "./preorder.js";
+import { sellerMail, ticketKind } from "./seller_mail.js";
 import { TERMS_ARCHIVE, TERMS_HELP_NOTICE, TERMS_HTML } from "./terms_page.js";
 
 const DAY = 86400;
@@ -504,7 +506,7 @@ function publicView(t) {
   if (t.refund) {
     const r = t.refund, f = r.facts || {};
     v.refund = { status: r.status, reason: r.reason, asked: r.asked, facts: {} };
-    for (const k of ["decidedAt", "rejectReason", "amount", "method"]) if (r[k] !== undefined && r[k] !== "") v.refund[k] = r[k];
+    for (const k of ["decidedAt", "rejectReason", "amount", "method", "account", "accountDeleted"]) if (r[k] !== undefined && r[k] !== "") v.refund[k] = r[k];
     // the server's facts only to a buyer who showed the purchase: a signed key, or an order code the server found.
     // A key id typed alone is no proof, and its plan and dates are not the filer's business.
     if (t.keyVerified || t.orderMatched) for (const k of ["issued", "plan", "daysSinceKey"]) if (f[k] !== undefined) v.refund.facts[k] = f[k];
@@ -555,7 +557,7 @@ async function refundFacts(env, h, order, keyId, typed) {   // typed: the record
   if (other) { facts.mismatch = true; facts.otherKeyId = other.keyId; set("otherOrder", other.order); }
   // no order record (expired): a key issued for a code without a subscription was a direct payment
   // "pg": a payment company of the payment layer (Toss, PortOne); "card": Lemon Squeezy
-  const method = o?.method === "pg" || isPaySub(k?.sub) ? "pg" : o?.method === "card" || o?.method === "manual" ? o.method : k?.sub ? "card"
+  const method = o?.method === "pg" || isPaySub(k?.sub) ? "pg" : o?.method === "card" || o?.method === "manual" || o?.method === "bank" ? o.method : k?.sub ? "card"
                : k?.src === "payment" && code ? ((await h.payOf?.(env, code)) ? "pg" : "manual") : "unknown";
   return { facts, method, key: k ? kid : "" };
 }
@@ -622,6 +624,12 @@ async function create(req, url, env, h, ctx) {
     reason = REFUND_REASONS.some(x => x.id === b.refund?.reason) ? b.refund.reason : "";
     if (!reason) return bad("reason");
   }
+  // the buyer's refund account, for a bank-transfer purchase only (src/bank.js): taken with a refund request, nothing else
+  let refundAccount = null;
+  if (cat === "refund" && b.refundAccount != null && b.refundAccount !== "") {
+    refundAccount = cleanAccount(b.refundAccount, ["bank", "number", "holder"]);
+    if (refundAccount.error) return bad("refundAccount");
+  }
 
   if (await overIp(req, env, h, url.origin, "new", LIMITS.createPerIp)) return busy("ip");
   let keyVerified = false, held = null;
@@ -659,10 +667,13 @@ async function create(req, url, env, h, ctx) {
   const diag = cleanDiag(b.diag);
   if (diag) ticket.diag = diag;
   if (f) ticket.refund = { status: "requested", reason, asked: t, method: f.method, facts: f.facts };
+  // kept only when the order is a bank transfer; otherwise it is dropped here, never stored
+  if (f && refundAccount && o?.method === "bank") { await putRefundAccount(env, ticket.id, refundAccount); ticket.refund.account = true; }
   await save(env, ticket);
   // the refund webhook finds the ticket with one read
   if (index) await env.LICENSES.put("tkkey:" + index, ticket.id, { expirationTtl: LIMITS.keepLong });
   await feedNote(env, h, ctx, f ? "refund" : "ticket", ticket);
+  await sellerMail(env, ctx, ticketKind(cat), { ticket: ticket.id, order });   // the seller's mail alert, if on (seller_mail.js)
   return json({ id: ticket.id, token }, 201);
 }
 
@@ -757,6 +768,29 @@ async function close(req, url, env, h, ctx) {
   return json({ ticket: publicView(t) });
 }
 
+// POST /support/refund-account {id, token, bank, number, holder}: the buyer gives (or corrects) the account a bank
+// transfer is paid back to, on their own refund request while it is not finished. Sealed, deleted with the refund.
+async function refundAccountRoute(req, url, env, h, ctx) {
+  if (await overIp(req, env, h, url.origin, "rfa", LIMITS.createPerIp)) return busy("ip");
+  const b = await readBody(req);
+  if (b === BIG) return tooLarge();
+  const t = await opened(env, b?.id, b?.token);
+  if (!t) return notFound();
+  const r = t.refund;
+  if (!r || r.status === "done" || r.status === "rejected") return json({ error: "not refund" }, 409);
+  const code = t.order || r.facts?.order || "";
+  const o = code ? await h.getOrder(env, code) : null;
+  if (o?.method !== "bank") return json({ error: "not bank" }, 409);
+  const a = cleanAccount(b, ["bank", "number", "holder"]);
+  if (a.error) return bad("refundAccount");
+  const why = await spend(env, h, req, r.account ? 1 : 2, "", ownerOf(t));
+  if (why) return refused(why);
+  await putRefundAccount(env, t.id, a);
+  if (!r.account) { r.account = true; t.updated = now(); await save(env, t); }
+  await feedNote(env, h, ctx, "ticket", t);
+  return json({ ok: true });
+}
+
 // The customer portal of a card subscription: a pre-signed Lemon Squeezy link where the buyer can cancel or change
 // the card. Only for a key the server issued and still honours, checked like /renew checks one (h.heldKey: the text
 // as issued, after the same clean-up as the app's; not revoked under either signature; not expired) and naming the
@@ -824,6 +858,7 @@ export async function support(req, url, env, h, ctx) {
     case "GET /support/ticket": return read(req, url, env, h);
     case "POST /support/ticket/reply": return reply(req, url, env, h, ctx);
     case "POST /support/ticket/close": return close(req, url, env, h, ctx);
+    case "POST /support/refund-account": return refundAccountRoute(req, url, env, h, ctx);
     case "POST /support/tickets/status": return statusBatch(req, url, env, h);
     case "POST /support/subscription": return subscription(req, url, env, h);
   }
@@ -856,11 +891,13 @@ export function privacyBlanks(c) {
   const day = !d ? "" : d[1] + "년 " + Number(d[2]) + "월 " + Number(d[3]) + "일";
   return { OWNER_NAME: s.rep || "", OWNER_EMAIL: s.email || "", SUPABASE_REGION: p.dbRegion || "", EFFECTIVE_DATE: day };
 }
-// The policy changes with accounts v2 (ACCOUNTS_V2_FROM, src/accounts_gate.js), announced 30 days ahead as the policy in
-// force promises. Before the start: that policy (privacy_prev_page.js, its blanks filled as always) with a box at the top
-// that links the new one, and ?next=1 the new one dated from the start (the seller's 시행일 does not count yet), saying the
-// policy of now applies until then. From the start: the new one, dated with the seller's 시행일 if it is on or after the
-// start's day, else with that day. Without a valid start there is no date to announce: no box.
+// The new policy is in force from PRIVACY_FROM (src/accounts_gate.js privacyFrom(): never after accounts v2 start,
+// ACCOUNTS_V2_FROM, and that start when PRIVACY_FROM is missing or not valid). Its notice has been on this page since the
+// server of 2026-11-18 (ac65874). Before the start: the policy of 2026-11-13 (privacy_prev_page.js, its blanks filled as
+// always) with a box at the top that links the new one, and ?next=1 the new one dated from the start (the seller's 시행일
+// does not count yet), saying the policy of now applies until then. From the start: the new one, dated with the seller's
+// 시행일 if it is on or after the start's day, else with that day. Without a valid start there is no date to announce: no
+// box. While the new one is in force before accounts v2 start, it carries the member box below (withMembersNote).
 const dayText = d => privacyBlanks({ privacy: { effectiveDate: d } }).EFFECTIVE_DATE;
 const PRIVACY_NEXT = {
   ko: { box: d => "개인정보 처리방침이 " + d + "에 바뀌어요.", link: "바뀌는 처리방침 미리 보기", now: "지금의 처리방침 보기",
@@ -873,8 +910,8 @@ const withNotice = (page, inner) =>
       .replace("<main>\n", '<main>\n<div class="notice"><p>' + inner + "</p></div>\n");
 // Pre-registration on the official site (src/preorder.js) began on PRE_FROM, under the policy in force then, which stays
 // word for word (privacy_prev_page.js): its own notice goes on that page, as a box under the date and a section at the
-// end, #preorder (the site's consent text links it). It shows while that page does, so until accounts v2 start
-// (ACCOUNTS_V2_FROM, 2027-01-01) when the new policy takes over, or without a start until the rows go (preShown). It changes nothing else the policy
+// end, #preorder (the site's consent text links it). It shows while that page does, so until the new policy is in force
+// (PRIVACY_FROM, src/accounts_gate.js privacyFrom()), or without a start until the rows go (preShown). It changes nothing else the policy
 // says, so it is not a change under the policy's 제12조. The new policy (privacy/*.md) lists it in its articles.
 const PRE_FROM = "2026-11-20";
 const PRE_UNSUB_URL = "https://systemboost-license.euning97.workers.dev/preorder/unsubscribe";   // preorder.js preorderUnsubscribe
@@ -921,6 +958,29 @@ export const PRIVACY_NOW = [
   "카드 결제: 지금은 카드 결제를 받지 않아요. 아래의 Lemon Squeezy에 관한 내용은 해당하는 사람이 없어요. 카드 결제를 열기 전에 결제 회사와 처리하는 정보를 이 방침에 적고 알려요.",
   "광고 메일: 공식 사이트에서 사전예약하며 광고성 정보 수신에 동의한 분께 보내는 정식 출시 알림 메일 1회만 보내요. 그 밖의 광고 메일은 보내지 않아요.",
 ];
+// The new policy in force before accounts v2 start (PRIVACY_FROM <= now < ACCOUNTS_V2_FROM): its member articles describe
+// accounts v2, which begin only then (licence agreement Article 8). This box, under the date, says what starts then and
+// what the server does for members before: src/accounts.js legacy() and legacyWeb(), the server of 2026-11-13, which
+// sends no device, country, raw address or "log" to the database and no mail; account_session() keeps the session's
+// number and time made (its "last used" is that time, never updated without "log"). It is also on ?next=1 before the
+// start, since it will be part of the page from then. d: accounts v2's first day as dayText gives it ("" when none).
+export const PRIVACY_MEMBERS = d => [
+  "회원 기능 안내: 이 처리방침에 적은 회원 기능 가운데 메일 주소로 가입하기와 계정에 메일 주소 더하기, 로그인한 기기, 2단계 인증, 회원 보안 기록, 메일 확인과 링크, " +
+  "계정 복구 요청, 메일로 키 다시 받기(/keys/resend), 로그인한 앱에서 회원 계정에 남기는 오버클럭 책임 안내의 동의 기록, 비밀번호 찾기 · 계정 복구 요청 · 키 다시 받기 같은 메일 요청의 IP 해시값, " +
+  "메일 주소의 해시값별 보낸 메일 수, 없는 아이디나 메일 주소로 로그인을 틀린 기록은 " + (d ? d + "부터 시작해요" : "아직 시작하지 않았어요") +
+  ". 그 전에는 이 정보를 처리하지 않고, Resend로 메일을 보내지 않아요.",
+  "그 전의 회원 가입과 로그인은 아이디로만 해요. 회원 정보로는 아이디, 비밀번호와 복구 코드(해시값으로만 저장), 가입과 마지막 로그인 시각, 동의한 안내문의 판과 동의 시각, " +
+  "초대 코드, 초대한 회원, 초대 수와 보상 일수, 할인 티켓, 로그인 실패 횟수와 잠금 시각, 차단 여부, 로그인 세션(해시값, 세션 번호, 만든 시각, 만료 시각)만 Supabase에 저장해요. " +
+  "메일 주소, 기기 이름, 기기 번호, 접속한 국가는 받지 않고, 회원 기능의 IP 주소는 너무 많은 요청을 막는 해시값으로만 써요. 제9조의 회원 보안 기록도 그때부터라서, 그 전에는 판매자 서버가 IP 주소를 그대로 남기는 곳이 없어요.",
+  "그 전에 새로 정하는 비밀번호는 8자에서 72자이고 아이디와 같으면 안 돼요(10자 이상과 흔한 비밀번호 확인은 " + (d ? d + "부터" : "회원 기능이 시작할 때부터") + "예요). " +
+  "비밀번호를 잊으면 아이디와 복구 코드로 다시 정해요. 앱의 '◈ 계정'에서는 비밀번호 변경, 로그아웃, 회원 탈퇴를 할 수 있어요.",
+];
+export const PRIVACY_MEMBERS_CSS = ".membernote{background:var(--card);border:1px solid var(--accent);border-radius:12px;padding:12px 16px;margin:18px 0}\n";
+const withMembersNote = (page, d) => page
+  .replace("</style>", () => PRIVACY_MEMBERS_CSS + "</style>")
+  .replace('<nav class="toc"', () => '<div class="membernote" id="members-note">' + PRIVACY_MEMBERS(d).map(t => "<p>" + escHtml(t) + "</p>").join("") + '</div>\n<nav class="toc"');
+// Only while the new policy is in force before accounts v2 start, or would be from PRIVACY_FROM (?next=1).
+const membersNoteDue = env => Number.isFinite(privacyFrom(env)) && !accountsV2Open(env) && !(privacyFrom(env) >= accountsV2From(env));
 export const PRIVACY_KEEP_CSS = ".keepnote{background:var(--card);border:1px solid var(--accent);border-radius:12px;padding:12px 16px;margin:18px 0}\n";
 const withOrderKeep = page => page
   .replace("</style>", () => PRIVACY_KEEP_CSS + "</style>")
@@ -928,16 +988,17 @@ const withOrderKeep = page => page
 // Korean only: ?lang=en shows the same Korean page.
 export async function privacyPage(url, env) {
   const c = await supportConfig(env), v = privacyBlanks(c), T = PRIVACY_NEXT.ko;
-  const start = accountsV2Day(env), next = url.searchParams.get("next") === "1";
+  const start = privacyDay(env), next = url.searchParams.get("next") === "1";
+  const members = page => membersNoteDue(env) ? withMembersNote(page, accountsV2Day(env) && dayText(accountsV2Day(env))) : page;
   let page;
-  if (accountsV2Open(env)) {
+  if (privacyOpen(env)) {
     const own = /^\d{4}-\d{2}-\d{2}$/.test(c.privacy?.effectiveDate || "") ? c.privacy.effectiveDate : "";
     v.EFFECTIVE_DATE = dayText(own >= start ? own : start);
-    page = PRIVACY_HTML.ko;
+    page = members(PRIVACY_HTML.ko);
   } else if (next) {
     const day = start && dayText(start);
     v.EFFECTIVE_DATE = day;
-    page = withNotice(PRIVACY_HTML.ko, escHtml(T.until(day)) + ' <a href="' + privacyHref(false) + '">' + escHtml(T.now) + "</a>");
+    page = withNotice(members(PRIVACY_HTML.ko), escHtml(T.until(day)) + ' <a href="' + privacyHref(false) + '">' + escHtml(T.now) + "</a>");
   } else {
     page = !start ? PRIVACY_PREV_HTML.ko
          : withNotice(PRIVACY_PREV_HTML.ko, escHtml(T.box(dayText(start))) + ' <a href="' + privacyHref(true) + '">' + escHtml(T.link) + "</a>");
@@ -1072,7 +1133,7 @@ async function keysFor(env, t, h) {
   const f = t.refund?.facts || {}, code = t.order || f.order || "";
   const o = code ? await h.getOrder(env, code) : null;
   let recs = [];
-  if (t.refund?.method === "manual" && code) {
+  if ((t.refund?.method === "manual" || t.refund?.method === "bank") && code) {
     recs = (await h.allRecords(env)).filter(m => String(m.note || "").startsWith(code));
   } else {
     const id = f.keyId || (!f.mismatch && t.keyId) || o?.keyId || "";
@@ -1154,7 +1215,8 @@ export async function supportAdmin(env, route, body, url, h) {
       if (pg) t.refund.method = "pg";
       const o = t.refund && !pg && (t.order || t.refund.facts?.order) ? await h.getOrder(env, t.order || t.refund.facts.order) : null;
       return { ticket: adminView(t), ...(pg ? { payment: pg } : {}), ...(o?.amount > 0 ? { paid: o.amount } : {}), keys: await keysFor(env, t, h), ...(other ? { otherKeys: other } : {}),
-               ...(t.cat === "deposit" ? { depositOrder: await depositOrder(env, h, t.order) } : {}) };
+               ...(t.cat === "deposit" ? { depositOrder: await depositOrder(env, h, t.order) } : {}),
+               ...(t.refund?.account ? { refundAccount: await getRefundAccount(env, t.id) } : {}) };
     }
     // A 입금 확인 ticket: approve (issue the key exactly as 판매·키's '승인' does, index.js approveOrder) or reject (the
     // seller's reason, index.js rejectOrder) the order it names, and tell the buyer in the thread (SAY.depositOk / No).
@@ -1240,6 +1302,7 @@ async function refundAction(env, t, body, h) {
     const reason = clean(body.reason, true);
     if (!reason || chars(reason) > LIMITS.reason) return { status: 400, error: "거절 사유를 적어 주세요 (" + LIMITS.reason + "자까지, 구매자에게 보여요)" };
     Object.assign(r, { status: "rejected", rejectReason: reason, decidedAt: at });
+    if (r.account) { await dropRefundAccount(env, t.id); r.account = false; r.accountDeleted = at; }   // no refund: not needed any more
     say(t, message || SAY.rejected.ko(reason));
     t.status = "answered";
     await save(env, t);
@@ -1296,6 +1359,7 @@ async function refundAction(env, t, body, h) {
   }
   Object.assign(r, { status: "done", decidedAt: at });
   delete r.rejectReason;
+  if (r.account) { await dropRefundAccount(env, t.id); r.account = false; r.accountDeleted = at; }   // paid back: the account goes
   if (amount !== undefined) r.amount = amount;
   if (ids.length) r.revoked = ids;
   if (kept.length) r.kept = kept; else delete r.kept;

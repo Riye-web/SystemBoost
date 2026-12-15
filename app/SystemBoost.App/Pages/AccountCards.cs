@@ -162,8 +162,7 @@ public sealed partial class AccountPage
         p.Children.Add(list);
         var msg = Message();
         LoadDevices(list, msg, _shown);
-        var me = Ui.Button("이 기기 로그아웃", "ghost");
-        me.Click += async (_, _) => { me.IsEnabled = false; await Account.LogOutAsync(); };
+        var me = LogOutButton("이 기기 로그아웃", msg);
         var all = Ui.Button("모든 기기 로그아웃", "ghost");
         all.Click += async (_, _) =>
         {
@@ -171,6 +170,7 @@ public sealed partial class AccountPage
             {   // two clicks: every session ends, this one too
                 all.Tag = "armed";
                 all.Content = "한 번 더 누르면 이 기기까지 모두 로그아웃해요";
+                msg.Text = Account.LogOutKeyNote() ?? "";
                 return;
             }
             await Run(all, msg, Account.LogOutAllAsync);

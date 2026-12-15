@@ -43,6 +43,10 @@ public sealed class PremiumPage : UserControl
     private readonly TextBlock _currentInfo = Ui.Text("", "muted", wrap: true);
     private readonly TextBox _current = new() { IsReadOnly = true, PasswordChar = '•', MinWidth = 360 };
     private readonly Button _currentShow = Ui.Button("보기", "ghost");
+    // the key a logout took off this PC that the account cannot give back (License.Released with its text): shown here
+    // to copy or register again, so logging out never loses it
+    private readonly StackPanel _releasedPanel = new() { Spacing = 6, IsVisible = false };
+    private readonly TextBlock _releasedInfo = Ui.Text("", "muted", wrap: true);
     private readonly TextBox _claim = new() { Watermark = "SB-XXXX-XXXX", MaxLength = 40, MinWidth = 200 };
     private readonly TextBlock _claimMsg = Ui.Text("", "muted", wrap: true);
     private readonly StackPanel _otherOrders = new() { Spacing = 6, IsVisible = false };
@@ -245,7 +249,7 @@ public sealed class PremiumPage : UserControl
         // payment method: card (saved card, automatic) or bank transfer / direct payment (seller approves)
         _methodBox.Child = _methodP;
         _methodBox.Classes.Add("segbox");
-        foreach (var (m, text) in new[] { ("card", "카드 결제"), ("manual", "계좌이체 · 직접 결제") })
+        foreach (var (m, text) in new[] { ("card", "카드 결제"), ("manual", ManualLabel), ("bank", "계좌이체") })
         {
             var t = new ToggleButton { Content = text, IsChecked = m == _method, Tag = m };
             t.Classes.Add("seg");
@@ -275,12 +279,11 @@ public sealed class PremiumPage : UserControl
             copyCode.Content = "복사했어요";
         };
         codeRow.Children.Add(copyCode);
-        var reopen = Ui.Button("결제 페이지 다시 열기", "ghost");
-        reopen.Click += async (_, _) =>
+        _reopen.Click += async (_, _) =>
         {
             if (License.PendingOrders.FirstOrDefault(o => o.Code == _shown) is { Url.Length: > 0 } o) await Open(o.Url);
         };
-        codeRow.Children.Add(reopen);
+        codeRow.Children.Add(_reopen);
         _cancelBtn.Click += (_, _) =>
         {
             if (_shown is not { } code) return;
@@ -319,6 +322,8 @@ public sealed class PremiumPage : UserControl
         _paidPanel.Children.Add(Ui.Text("입금을 마쳤다면 고객센터에 알려 주세요", "label"));
         _paidPanel.Children.Add(paidRow);
         _orderPanel.Children.Add(_paidPanel);
+        BuildBankPanel();
+        _orderPanel.Children.Add(_bankPanel);
         _askAgain.Click += (_, _) => { if (_shown is { } c) AskDeposit(c, ""); };
         _orderPanel.Children.Add(_askAgain);
         _orderPanel.Children.Add(_otherOrders);   // a new order never replaces one still waiting: each is listed
@@ -355,6 +360,39 @@ public sealed class PremiumPage : UserControl
         currentRow.Children.Add(copyKey);
         _currentPanel.Children.Add(currentRow);
         keyP.Children.Add(_currentPanel);
+        _releasedPanel.Children.Add(Ui.Text("로그아웃할 때 해제한 키", "label"));
+        _releasedPanel.Children.Add(_releasedInfo);
+        var releasedRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+        var again = Ui.Button("다시 등록", "primary");
+        again.Click += (_, _) =>
+        {
+            if (License.Released is not { Key.Length: > 0 } r) { ShowReleased(); return; }
+            _msg.Text = License.RestoreReleased(r.Key) ?? "키를 이 PC에 다시 등록했어요";
+            Refresh();
+        };
+        var copyReleased = Ui.Button("키 복사", "ghost");
+        copyReleased.Click += async (_, _) =>
+        {
+            var cb = TopLevel.GetTopLevel(this)?.Clipboard;
+            if (cb != null && License.Released is { Key.Length: > 0 } r) { await cb.SetTextAsync(r.Key); copyReleased.Content = "복사했어요"; }
+        };
+        var drop = Ui.Button("지우기", "ghost");
+        drop.Click += (_, _) =>
+        {
+            if (!Confirmed(drop, "한 번 더 누르면 지워요"))
+            {
+                _msg.Text = "지우면 이 PC에서는 이 키를 다시 찾을 수 없어요. 다시 쓰려면 먼저 '키 복사'로 복사해 두세요.";
+                return;
+            }
+            License.ForgetReleased();
+            _msg.Text = "보관한 키를 지웠어요";
+            Refresh();
+        };
+        releasedRow.Children.Add(again);
+        releasedRow.Children.Add(copyReleased);
+        releasedRow.Children.Add(drop);
+        _releasedPanel.Children.Add(releasedRow);
+        keyP.Children.Add(_releasedPanel);
         keyP.Children.Add(Ui.Text("키 등록", "label"));
         var keyRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto") };   // keeps a long key inside the card
         keyRow.Children.Add(_key);
@@ -432,6 +470,7 @@ public sealed class PremiumPage : UserControl
 
         Content = new ScrollViewer { Content = root };
         License.Changed += Refresh;
+        Account.Changed += UpdateBuy;   // 계좌이체 needs the member logged in
         Refresh();
         ShowPending();
         AttachedToVisualTree += async (_, _) => await LoadShop();   // links may change in the dashboard
@@ -454,7 +493,11 @@ public sealed class PremiumPage : UserControl
         // 기간 연장 of a key that does not renew by itself: a bank-transfer order continues from the key's end, a card
         // subscription starts on the day it is paid
         int rank = tier switch { "biz" => 3, "ultra" => 2, _ => 1 };
-        if (rank == PlanStatus.Rank && PlanStatus.CanExtend && _sales.Manual.Contains(PlanId)) { _method = "manual"; UpdateBuy(); }
+        if (rank == PlanStatus.Rank && PlanStatus.CanExtend)
+        {
+            if (_sales.Manual.Contains(PlanId)) { _method = "manual"; UpdateBuy(); }
+            else if (_sales.Bank.Contains(PlanId)) { _method = "bank"; UpdateBuy(); }
+        }
         Avalonia.Threading.Dispatcher.UIThread.Post(_buyCard.BringIntoView, Avalonia.Threading.DispatcherPriority.Background);
     }
 
@@ -496,20 +539,43 @@ public sealed class PremiumPage : UserControl
         _bundleNote.Text = $"PC마다 쓸 키 {_seats}개를 받아요. 키 하나는 PC 한 대에 넣고, 회사나 가족처럼 구매자가 관리하는 PC에만 써요. 묶음은 계좌이체 · 직접 결제로 사는 연간 키이고 할인 티켓은 쓸 수 없어요.";
         var card = _sales.Card.Contains(PlanId);
         var manual = _sales.Manual.Contains(PlanId);
-        if (_method == "card" && !card && manual) _method = "manual";      // fall back to what is open for this plan
-        if (_method == "manual" && !manual && card) _method = "card";
-        _methodBox.IsVisible = card && manual;                              // choice only when both are open
-        foreach (var t in _methodP.Children.OfType<ToggleButton>()) t.IsChecked = (string?)t.Tag == _method;
-        var open = _seller && (_method == "card" ? card : manual);
+        var bank = _seats == 1 && _sales.Bank.Contains(PlanId);   // single plans only: the server never opens a bundle for it
+        var methods = new[] { ("card", card), ("manual", manual), ("bank", bank) }.Where(x => x.Item2).Select(x => x.Item1).ToList();
+        if (methods.Count > 0 && !methods.Contains(_method)) _method = methods[0];   // fall back to what is open for this plan
+        _methodBox.IsVisible = methods.Count > 1;                                   // choice only when more than one is open
+        foreach (var t in _methodP.Children.OfType<ToggleButton>())
+        {
+            t.IsVisible = methods.Contains((string)t.Tag!);
+            t.IsChecked = (string?)t.Tag == _method;
+            if ((string?)t.Tag == "manual") t.Content = bank ? "결제 링크 · 직접 결제" : ManualLabel;   // two buttons never both say 계좌이체
+        }
+        // 계좌이체 sends the key to the member's account too: it needs the login
+        bool needLogin = _method == "bank" && bank && Account.Token == null;
+        var open = _seller && (_method switch { "card" => card, "bank" => bank, _ => manual }) && !needLogin;
         // a running card subscription changes its plan instead of starting a second one next to it
         bool change = _method == "card" && _seats == 1 && License.SubscriptionActive;
         Disarm(_buyBtn);
         _buyBtn.IsEnabled = open;
-        _buyBtn.Content = !open ? (card || manual ? "판매자 정보 확인 못 함" : _sales.ClosedButton(PlanId)) : change ? "구독 플랜 바꾸기" : _method == "card" ? "카드로 결제하기" : "결제하기";
-        _ticketBox.IsVisible = _ticketPercent > 0 && open && _method == "manual" && _seats == 1;   // a card checkout and a bundle cannot take it
+        _buyBtn.Content = needLogin && _seller ? "계좌이체는 로그인한 뒤에 할 수 있어요"
+                        : !open ? (methods.Count > 0 ? "판매자 정보 확인 못 함" : _sales.ClosedButton(PlanId))
+                        : change ? "구독 플랜 바꾸기" : _method == "card" ? "카드로 결제하기" : "결제하기";
+        _ticketBox.IsVisible = _ticketPercent > 0 && open && _method == "manual" && _seats == 1;   // a card checkout, a bank transfer and a bundle cannot take it
         ShowPrice();
-        _methodNote.IsVisible = open;
-        if (change)
+        _methodNote.IsVisible = open || (needLogin && _seller);
+        if (_method == "bank")
+        {
+            var note = needLogin
+                ? "계좌이체는 '◈ 계정'에서 로그인한 뒤에 할 수 있어요. 키는 이 PC와 계정에 와요."
+                : "계좌이체는 이렇게 해요: 결제하기를 누르면 입금할 계좌, 금액, 입금자명 코드, 입금 기한(48시간)을 알려 드려요 → 정확히 그 금액을 그 입금자명으로 보내 주세요 → 판매자가 입금을 확인하면 키가 이 PC와 계정에 와요. 자동으로 다시 결제되지 않아요. 할인 티켓은 쓸 수 없어요.";
+            if (License.ExtendsFrom(PlanId, "bank") is DateTime end)
+                note += " " + $"지금 키가 끝나는 {end.ToLocalTime():yyyy-MM-dd}부터 이어서 새 기간이 더해져요.";
+            else if (!needLogin)
+                note += PlanStatus.Rank > 0 ? " 키의 기간은 판매자가 승인한 날부터 시작해요. 지금 키의 남은 기간은 더해지지 않아요."
+                                            : " 키의 기간은 판매자가 승인한 날부터 시작해요.";
+            if (License.SubscriptionActive) note += " " + License.SubscriptionGoesOn;
+            _methodNote.Text = note;
+        }
+        else if (change)
             _methodNote.Text = "지금 쓰는 카드 구독의 플랜을 바꿔요. 구독이 하나 더 생기지 않고, 새 플랜의 키는 몇 분 안에 자동으로 받아 와요. 금액 차이는 카드 결제 서비스가 정산해요.";
         else if (_method == "card")
             _methodNote.Text = "카드를 등록하면 해지할 때까지 기간마다 자동으로 결제되고, 앱을 켜면 새 기간의 키를 자동으로 받아 와요. 해지는 '고객센터 → 구독 관리'나 결제할 때 안내한 구독 관리 페이지에서 언제든 할 수 있어요. " +
@@ -540,10 +606,18 @@ public sealed class PremiumPage : UserControl
         _orderCode.Text = o.Code;
         var plan = o.Plan.Length > 0 ? PlanLabel(o.Plan) : "주문 코드로 확인한";   // a code typed in: the plan is not known here
         var auto = o.Method is "card" or "auto";
-        _paidPanel.IsVisible = !auto && o.Status != "paid";
-        _askAgain.IsVisible = !auto && o.Status == "paid";
+        var bankOrder = o.Method == "bank";
+        _reopen.IsVisible = o.Url.Length > 0;
+        _paidPanel.IsVisible = !auto && !bankOrder && o.Status != "paid";
+        _askAgain.IsVisible = !auto && !bankOrder && o.Status == "paid";
+        _bankPanel.IsVisible = bankOrder;
+        if (bankOrder) ShowBank(o);
         _orderSub.Text = auto
             ? $"{plan} 카드 결제 · 결제창에서 결제를 마치면 키가 자동으로 만들어져 이 앱에 떠요. 앱을 껐다 켜도 이어서 기다려요."
+            : bankOrder
+                ? o.Status == "paid"
+                    ? $"{plan} 계좌이체 주문 · 판매자에게 알렸어요. 입금을 확인하면 키가 이 PC와 계정에 자동으로 와요."
+                    : $"{plan} 계좌이체 주문 · 아래 계좌로 입금하고 '입금했어요'를 눌러 주세요. 판매자가 입금을 확인하면 키가 이 PC와 계정에 자동으로 와요."
             : o.Status == "paid"
                 ? $"{plan} 주문 · 결제 확인 요청을 보냈어요. 판매자가 확인한 뒤 입금을 알린 때부터 24시간 안에 키를 보내요. 키는 이 앱에 자동으로 떠요. 고객센터 문의를 아직 보내지 않았다면 아래 버튼으로 보내 주세요."
                 : $"{plan} 주문 · 입금할 때 받는 분 통장 표시(메모)에 이 코드를 꼭 적어 주세요. 입금한 뒤 아래에 입금자명을 적고 '고객센터에 입금 알리기'를 누르면 판매자가 확인해요.";
@@ -552,7 +626,7 @@ public sealed class PremiumPage : UserControl
         _otherOrders.Children.Add(Ui.Text("기다리는 다른 주문 · 누르면 그 주문을 보여 줘요", "label"));
         foreach (var other in all.Where(x => x.Code != o.Code))
         {
-            var b = Ui.Button(other.Code + " · " + (other.Plan.Length > 0 ? PlanLabel(other.Plan) : "주문") + (other.Status == "paid" ? " · 결제 확인 중" : ""), "ghost");
+            var b = Ui.Button(other.Code + " · " + (other.Plan.Length > 0 ? PlanLabel(other.Plan) : "주문") + (other.Method == "bank" ? " · 계좌이체" : "") + (other.Status == "paid" ? " · 결제 확인 중" : ""), "ghost");
             b.HorizontalAlignment = HorizontalAlignment.Left;
             b.Click += (_, _) => { _shown = other.Code; ShowPending(); };
             _otherOrders.Children.Add(b);
@@ -630,6 +704,19 @@ public sealed class PremiumPage : UserControl
             _buyMsg.Text = error ?? "플랜 변경을 요청했어요. 새 플랜의 키는 몇 분 안에 자동으로 받아 와요.";
             return;
         }
+        if (_method == "bank")
+        {
+            if (Account.Token == null) { _buyMsg.Text = "계좌이체는 '◈ 계정'에서 로그인한 뒤에 할 수 있어요."; return; }
+            // the same plan already ordered and not reported paid, still within its deadline: that order, not a second one
+            if (License.PendingOrders.FirstOrDefault(o => o.Plan == PlanId && o.Method == "bank" && o.Status != "paid" &&
+                                                          !(License.BankOrderOf(o.Code)?.Due is { } due && due < DateTimeOffset.UtcNow)) is { } open)
+            {
+                _shown = open.Code;
+                ShowPending();
+                _buyMsg.Text = $"이미 만든 계좌이체 주문 {open.Code}이 있어요. 아래 안내대로 입금해 주세요.";
+                return;
+            }
+        }
         if (License.PendingOrders.FirstOrDefault(o => o.Plan == PlanId && o.Method == _method && o.Ticket == UseTicket && o.Url.Length > 0 && o.Status != "paid") is { } prev)
         {   // same plan already ordered and not paid yet: reuse the code instead of making a new one
             _shown = prev.Code;
@@ -647,6 +734,19 @@ public sealed class PremiumPage : UserControl
         Disarm(_buyBtn);
         _buyBtn.IsEnabled = false;
         _buyMsg.Text = "주문을 만드는 중…";
+        if (_method == "bank")
+        {
+            var (order, error) = await License.CreateBankOrderAsync(PlanId, _price.Text ?? "");
+            UpdateBuy();
+            if (order == null) { _buyMsg.Text = error ?? "주문을 만들지 못했어요."; return; }
+            _shown = order.Code;
+            ShowPending();
+            _buyMsg.Text = order.Bank != null
+                ? $"주문 {order.Code}을 만들었어요. 아래 계좌로 입금해 주세요."
+                : $"주문 {order.Code}을 만들었지만 계좌를 받지 못했어요. 아직 입금하지 말고 잠시 뒤 '입금 안내 다시 불러오기'를 눌러 주세요.";
+            Avalonia.Threading.Dispatcher.UIThread.Post(_bankPanel.BringIntoView, Avalonia.Threading.DispatcherPriority.Background);
+            return;
+        }
         var (code, url, err) = await License.CreateOrderAsync(PlanId, _method, UseTicket, _price.Text ?? "");
         UpdateBuy();
         if (code == null || url == null) { _buyMsg.Text = err ?? "주문을 만들지 못했어요."; return; }
@@ -661,6 +761,121 @@ public sealed class PremiumPage : UserControl
             _buyMsg.Text = $"주문 코드 {code}를 복사해 뒀어요. 결제 페이지의 요청사항(메모)에 붙여 넣어 주세요.";
         }
         await Open(url);
+    }
+
+    // ------------------------------------------------------------ 계좌이체 (BankTransfer.cs)
+    // The account, amount, depositor code and deadline of the order shown. They live in memory only (License.BankOrderOf);
+    // after a restart they are asked again from the server (/order/bank).
+    private const string ManualLabel = "계좌이체 · 직접 결제";
+    private readonly Button _reopen = Ui.Button("결제 페이지 다시 열기", "ghost");
+    private readonly StackPanel _bankPanel = new() { Spacing = 8, IsVisible = false };
+    private readonly StackPanel _bankAccount = new() { Spacing = 6 };
+    private readonly StackPanel _bankOrder = new() { Spacing = 6 };
+    private readonly TextBlock _bankName = Ui.Text("", "label"), _bankNumber = Ui.Text("", "label"), _bankHolder = Ui.Text("", "label");
+    private readonly TextBlock _bankAmount = Ui.Text("", "label"), _bankDepositor = Ui.Text("", "label"), _bankDue = Ui.Text("", "label");
+    private readonly TextBlock _bankInstr = Ui.Text("", "label", wrap: true);
+    private readonly TextBlock _bankMsg = Ui.Text("", "muted", wrap: true);
+    private readonly Button _bankPaid = Ui.Button("입금했어요", "primary");
+    private readonly Button _bankReload = Ui.Button("입금 안내 다시 불러오기", "ghost");
+    private readonly HashSet<string> _bankAsked = new();                    // asked /order/bank in this session
+    private readonly Dictionary<string, string> _bankNotes = new();        // why an order has no instructions
+
+    private void BuildBankPanel()
+    {
+        Control Row(string label, TextBlock value, Func<string?>? copy = null)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+            var l = Ui.Text(label, "muted");
+            l.Width = 90;
+            l.VerticalAlignment = VerticalAlignment.Center;
+            value.VerticalAlignment = VerticalAlignment.Center;
+            row.Children.Add(l);
+            row.Children.Add(value);
+            if (copy != null)
+            {
+                var b = Ui.Button("복사", "ghost");
+                b.Click += async (_, _) =>
+                {
+                    var cb = TopLevel.GetTopLevel(this)?.Clipboard;
+                    if (cb != null && copy() is { Length: > 0 } text) { await cb.SetTextAsync(text); b.Content = "복사했어요"; }
+                };
+                row.Children.Add(b);
+            }
+            return row;
+        }
+        BankOrder? Shown() => _shown is { } c ? License.BankOrderOf(c) : null;
+        _bankPanel.Children.Add(Ui.Text("입금 안내", "label"));
+        _bankAccount.Children.Add(Row("은행", _bankName));
+        _bankAccount.Children.Add(Row("계좌번호", _bankNumber, () => Shown()?.Bank?.Number));
+        _bankAccount.Children.Add(Row("예금주", _bankHolder));
+        _bankPanel.Children.Add(_bankAccount);
+        _bankAmount.Foreground = new SolidColorBrush(Color.Parse("#FF7A1A"));
+        _bankOrder.Children.Add(Row("금액", _bankAmount, () => Shown() is { } o ? BankTransfer.Digits(o.Amount) : null));
+        _bankOrder.Children.Add(Row("입금자명", _bankDepositor, () => Shown()?.Depositor));
+        _bankOrder.Children.Add(Row("기한", _bankDue));
+        _bankPanel.Children.Add(_bankOrder);
+        _bankPanel.Children.Add(_bankInstr);
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+        _bankPaid.Click += async (_, _) =>
+        {
+            if (_shown is not { } code) return;
+            _bankPaid.IsEnabled = false;
+            var err = await License.MarkPaidAsync("", "", code);   // the depositor code names the transfer: no payer needed
+            _bankPaid.IsEnabled = true;
+            _buyMsg.Text = err ?? "판매자에게 알렸어요. 입금을 확인하면 키가 자동으로 와요.";
+            ShowPending();
+        };
+        _bankReload.Click += (_, _) =>
+        {
+            if (_shown is not { } code) return;
+            _bankAsked.Remove(code);
+            _bankNotes.Remove(code);
+            ShowPending();
+        };
+        actions.Children.Add(_bankPaid);
+        actions.Children.Add(_bankReload);
+        _bankPanel.Children.Add(actions);
+        _bankPanel.Children.Add(_bankMsg);
+    }
+
+    private void ShowBank(License.PendingOrder o)
+    {
+        var b = License.BankOrderOf(o.Code);
+        if (b == null && !_bankAsked.Contains(o.Code)) _ = LoadBank(o.Code);
+        var account = b?.Bank;
+        bool paid = o.Status == "paid" || b?.Status == "paid";
+        bool late = !paid && b?.Due is { } end && end < DateTimeOffset.UtcNow;
+        _bankAccount.IsVisible = account != null;
+        _bankOrder.IsVisible = b != null;
+        _bankInstr.IsVisible = account != null && !paid && !late;
+        _bankPaid.IsVisible = account != null && !paid;
+        _bankReload.IsVisible = b == null || account == null;
+        if (account != null) { _bankName.Text = account.Name; _bankNumber.Text = account.Number; _bankHolder.Text = account.Holder; }
+        else { _bankName.Text = _bankNumber.Text = _bankHolder.Text = ""; }   // nothing of an account is kept once the server stops sending it
+        if (b != null)
+        {
+            _bankAmount.Text = BankTransfer.Won(b.Amount);
+            _bankDepositor.Text = b.Depositor;
+            _bankDue.Text = b.Due is { } due
+                ? BankTransfer.DueText(due, TimeZoneInfo.Local) + (due < DateTimeOffset.UtcNow ? " · 기한이 지났어요" : "")
+                : $"주문하고 {b.Hours}시간 안";
+            _bankInstr.Text = BankTransfer.Instruction(b);
+        }
+        _bankMsg.Text = b == null
+            ? _bankNotes.TryGetValue(o.Code, out var why) ? why : "입금 안내를 불러오는 중…"
+            : paid ? "판매자에게 알렸어요. 입금을 확인하면 키가 자동으로 와요."
+            : late && account != null ? "입금 기한이 지났어요. 아직 입금하지 않았다면 입금하지 말고 새로 주문해 주세요. 기한 안에 입금했다면 '입금했어요'를 눌러 주세요."
+            : account == null ? "지금은 판매자가 계좌이체를 닫아서 계좌를 보여 줄 수 없어요. 아직 입금하지 않았다면 입금하지 마세요. 이미 입금했다면 확인될 때까지 기다려 주세요."
+            : "입금한 뒤 '입금했어요'를 눌러 주세요. 판매자가 입금을 확인하면 키가 이 PC와 계정에 자동으로 와요. 자동으로 다시 결제되지 않아요.";
+    }
+
+    private async System.Threading.Tasks.Task LoadBank(string code)
+    {
+        if (!_bankAsked.Add(code)) return;
+        var r = await License.BankOrderAsync(code);
+        if (r.Message != null) _bankNotes[code] = r.Message;
+        else _bankNotes.Remove(code);
+        if (_shown == code) ShowPending();
     }
 
     private readonly Border _priceCard = new();
@@ -754,8 +969,18 @@ public sealed class PremiumPage : UserControl
         }
         if (License.Notice != null) _msg.Text = License.Notice;
         ShowCurrent();
+        ShowReleased();
         ShowPending();
         UpdateBuy();   // a card subscription key arriving or ending changes what the buy button does
+    }
+
+    private void ShowReleased()
+    {
+        var r = License.Released;
+        _releasedPanel.IsVisible = r is { Key.Length: > 0 } && License.KeyId != r.Id;
+        if (!_releasedPanel.IsVisible) return;
+        _releasedInfo.Text = "계정에 연결되지 않은 키라 로그아웃할 때 이 PC에 보관해 뒀어요. 같은 계정으로 다시 로그인하면 다시 등록돼요. " +
+                             "로그인하지 않고 쓰려면 '다시 등록'을 누르세요.";
     }
 
     private void ShowCurrent()

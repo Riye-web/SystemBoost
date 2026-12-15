@@ -110,6 +110,10 @@ public sealed class SupportPage : UserControl
     private readonly TextBox _rfText = Area($"자세한 내용 (선택, {Support.MaxText}자까지)", Support.MaxText);
     private readonly TextBlock _rfCount = Counter();
     private readonly TextBox _rfContact = Input($"판매자가 따로 연락할 연락처 (선택, {Support.MaxContact}자까지)", Support.MaxContact);
+    // 계좌이체로 산 경우만: where the refund goes (BankTransfer.CheckRefundAccount); sent only when all three are filled
+    private readonly TextBox _rfBank = Input("은행", BankTransfer.MaxBankName);
+    private readonly TextBox _rfNumber = Input("계좌번호 (숫자와 -)", BankTransfer.MaxNumber);
+    private readonly TextBox _rfHolder = Input("예금주", BankTransfer.MaxHolder);
     private readonly CheckBox _rfConsent = new() { Content = "위 필수 항목을 보관하는 데 동의해요 (필수)" };
     private readonly Button _rfSend = Ui.Button("환불 요청 보내기", "primary");
     private readonly TextBlock _rfMsg = Message();
@@ -580,6 +584,16 @@ public sealed class SupportPage : UserControl
         p.Children.Add(_rfCount);
         p.Children.Add(_rfContact);
         p.Children.Add(Ui.Text(ContactNote, "muted", wrap: true));
+        p.Children.Add(Ui.Text("환불 받을 계좌 (계좌이체로 산 경우만)", "label"));
+        var account = new Grid { ColumnDefinitions = new ColumnDefinitions("*,2*,*") };
+        _rfNumber.Margin = new Thickness(8, 0);
+        Grid.SetColumn(_rfNumber, 1);
+        Grid.SetColumn(_rfHolder, 2);
+        account.Children.Add(_rfBank);
+        account.Children.Add(_rfNumber);
+        account.Children.Add(_rfHolder);
+        p.Children.Add(account);
+        p.Children.Add(Ui.Text("환불할 때만 쓰고, 환불을 마치면 지워요. 카드로 샀다면 비워 두세요.", "muted", wrap: true));
         p.Children.Add(Consent(_rfConsent));
         p.Children.Add(Left(_rfSend));
         p.Children.Add(_rfMsg);
@@ -595,6 +609,8 @@ public sealed class SupportPage : UserControl
                 _rfMsg.Text = "'키' 칸의 키를 확인하지 못했어요. 키를 고치거나 칸을 비워 주세요.";
                 return;
             }
+            var (refundAccount, accountError) = BankTransfer.CheckRefundAccount(_rfBank.Text, _rfNumber.Text, _rfHolder.Text);
+            if (accountError != null) { _rfMsg.Text = accountError; return; }
             var info = typed?.Info ?? License.Info;
             var order = (_rfOrder.Text ?? "").Trim().ToUpperInvariant();
             var subject = Lang.T("환불 요청") + (info != null ? " · " + Lang.T(PlanName(info.Plan)) : order.Length > 0 ? " · " + order : "");
@@ -607,7 +623,7 @@ public sealed class SupportPage : UserControl
             // the server keeps only its ID
             var (id, error) = await Support.CreateAsync(new SupportDraft("refund", subject, text, _rfContact.Text, null, order,
                                                                          typed?.Key ?? (License.KeyText() is { } own ? License.Canonical(own) : null),
-                                                                         typed?.Id ?? License.KeyId, reason.Id));
+                                                                         typed?.Id ?? License.KeyId, reason.Id, refundAccount));
             _rfSending = false;
             _rfSend.IsEnabled = true;
             if (id == null) { _rfMsg.Text = error ?? ""; return; }
@@ -615,6 +631,7 @@ public sealed class SupportPage : UserControl
             _rfKey.RevealPassword = false;
             _rfKeyShow.Content = "보기";
             _rfText.Text = "";
+            _rfBank.Text = _rfNumber.Text = _rfHolder.Text = "";   // the account does not stay on screen after the request went
             _rfMsg.Text = "";
             OpenThread(id, $"환불 요청을 보냈어요. 문의 번호 {id}");
         };

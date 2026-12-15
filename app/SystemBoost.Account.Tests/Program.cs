@@ -44,7 +44,7 @@ internal static class Program
             ("backup codes", BackupCodes), ("authenticator codes", TotpCodes), ("email", Emails), ("new passwords", Passwords),
             ("device", Device), ("small helpers", Helpers), ("error words", ErrorWords), ("replies", Replies),
             ("QR building blocks", QrBlocks), ("QR against python-qrcode", QrSweep), ("QR otpauth address", QrUri),
-            ("seller details", SellerDetails), ("subscription status", PayStatusParse), ("stopped key", StoppedKey), ("sales state", SalesStates),
+            ("seller details", SellerDetails), ("subscription status", PayStatusParse), ("stopped key", StoppedKey), ("sales state", SalesStates), ("bank transfer state", BankStates), ("bank transfer orders", BankOrders), ("refund account", RefundAccounts),
             ("licence keys", LicenceKeys), ("web links", WebLinks), ("desktop shortcut", Shortcut), ("purchase terms", Purchase),
         };
         foreach (var (name, run) in groups)
@@ -433,6 +433,128 @@ internal static class Program
         Check(!SalesState.Unknown.Answered && SalesState.Unknown.ClosedText().Contains("인터넷 연결을 확인"), SalesState.Unknown.ClosedText());
         var page = System.IO.File.ReadAllText(System.IO.Path.Combine(FindApp()!, "Pages", "PremiumPage.cs"));
         Check(page.Contains("_sales = SalesState.Unknown;") && !page.Contains("GetShopStatusAsync") && page.Contains("_buyBtn.IsEnabled = open;"), "the plan page starts closed and reads this state");
+    }
+
+    // ------------------------------------------------------------ 계좌이체 in SalesState (GET /status)
+    private static void BankStates()
+    {
+        static SalesState S(string products, string methods, string code = "manual") => SalesState.Parse(J(
+            """{"sales":"live","methods":METHODS,"state":{"code":"CODE","products":PRODUCTS}}"""
+                .Replace("METHODS", methods).Replace("CODE", code).Replace("PRODUCTS", products)));
+        const string both = """{"yearly":{"code":"manual","methods":["manual","bank"],"buy":true},"monthly":{"code":"manual","methods":["bank"],"buy":true},"yearly_x5":{"code":"manual","methods":["manual"],"buy":true}}""";
+        var s = S(both, """{"card":[],"manual":["yearly","yearly_x5"],"bank":["yearly","monthly"]}""");
+        Same("monthly,yearly", string.Join(",", s.Bank.OrderBy(x => x)), "open where products and methods.bank both say so");
+        Same("yearly,yearly_x5", string.Join(",", s.Manual.OrderBy(x => x)), "manual unchanged next to bank");
+        Check(s.For("bank").Contains("monthly") && !s.For("manual").Contains("monthly") && s.For("card").Count == 0, "For(\"bank\")");
+        Same("수동 결제 가능", s.Label, "bank counts as manual for the label");
+        // bank alone still opens the page
+        s = S("""{"monthly":{"code":"manual","methods":["bank"],"buy":true}}""", """{"card":[],"manual":[],"bank":["monthly"]}""");
+        Check(s.AnyOpen && s.Bank.Contains("monthly") && s.Manual.Count == 0 && s.Label == "수동 결제 가능", "bank alone is open: " + s.Label);
+        // one side missing: not open
+        s = S("""{"monthly":{"code":"manual","methods":["bank"],"buy":true}}""", """{"card":[],"manual":[],"bank":[]}""");
+        Check(s.Bank.Count == 0 && !s.AnyOpen, "products say bank, methods.bank does not");
+        s = S("""{"monthly":{"code":"manual","methods":["manual"],"buy":true}}""", """{"card":[],"manual":[],"bank":["monthly"]}""");
+        Check(s.Bank.Count == 0 && !s.AnyOpen, "methods.bank says so, products do not");
+        s = S("""{"monthly":{"code":"manual","methods":["bank"],"buy":false}}""", """{"card":[],"manual":[],"bank":["monthly"]}""");
+        Check(s.Bank.Count == 0, "buy false");
+        s = S("""{"monthly":{"code":"paused","methods":["bank"],"buy":true}}""", """{"card":[],"manual":[],"bank":["monthly"]}""", code: "paused");
+        Check(s.Bank.Count == 0 && !s.AnyOpen, "a paused shop opens nothing");
+        s = S("""{"monthly":{"code":"manual","methods":["bank"],"buy":true}}""", """{"card":[],"manual":[],"bank":"monthly"}""");
+        Check(s.Bank.Count == 0, "methods.bank must be a list");
+        // an older server: no bank anywhere
+        s = S("""{"yearly":{"code":"manual","methods":["manual"],"buy":true}}""", """{"card":[],"manual":["yearly"]}""");
+        Check(s.Bank.Count == 0 && s.Manual.Contains("yearly") && s.For("bank").Count == 0, "an older reply: empty Bank set");
+        Check(SalesState.Unknown.Bank.Count == 0 && SalesState.Unsaid.Bank.Count == 0, "Unknown and Unsaid have no bank");
+    }
+
+    // ------------------------------------------------------------ 계좌이체 orders (POST /order?method=bank, /order/bank)
+    private static void BankOrders()
+    {
+        const string reply = """{"code":"SB-ABCD-EFGH","method":"bank","amount":19900,"depositor":"SB4821","due":"2026-12-17T03:00:00Z","hours":48,"bank":{"name":"테스트은행","number":"000-0000-0000","holder":"홍길동"}}""";
+        var o = BankTransfer.Parse(J(reply));
+        Check(o != null, "parsed");
+        if (o == null) return;
+        Same("SB-ABCD-EFGH", o.Code, "code"); Same(19900, o.Amount, "amount"); Same("SB4821", o.Depositor, "depositor"); Same(48, o.Hours, "hours");
+        Same("테스트은행", o.Bank?.Name, "bank name"); Same("000-0000-0000", o.Bank?.Number, "number"); Same("홍길동", o.Bank?.Holder, "holder");
+        Same(new DateTimeOffset(2026, 12, 17, 3, 0, 0, TimeSpan.Zero), o.Due, "due");
+        Same("requested", o.Status, "a new order"); Same(null, o.Extends, "no extension");
+        // the seller switched bank transfer off: no account is shown
+        var off = BankTransfer.Parse(J(reply.Replace(""","bank":{"name":"테스트은행","number":"000-0000-0000","holder":"홍길동"}""", "")));
+        Check(off != null && off.Bank == null && off.Amount == 19900, "no bank field: the order without an account");
+        foreach (var (bad, what) in new[]
+        {
+            (""","bank":{"name":"","number":"000-0000-0000","holder":"홍길동"}""", "an empty bank name"),
+            (""","bank":{"name":"테스트은행","number":7,"holder":"홍길동"}""", "a number that is not text"),
+            (",\"bank\":\"x\"", "bank is not an object"),
+            (",\"bank\":null", "bank null"),
+        })
+        {
+            var x = BankTransfer.Parse(J(reply.Replace(""","bank":{"name":"테스트은행","number":"000-0000-0000","holder":"홍길동"}""", bad)));
+            Check(x != null && x.Bank == null, what + ": no account shown");
+        }
+        // /order/bank adds status; extends from a 기간 연장
+        var paid = BankTransfer.Parse(J(reply.Replace("\"method\":\"bank\"", "\"status\":\"paid\",\"extends\":\"2027-01-31T00:00:00Z\"")));
+        Same("paid", paid?.Status, "status paid");
+        Same(new DateTime(2027, 1, 31, 0, 0, 0, DateTimeKind.Utc), paid?.Extends, "extends");
+        Same(DateTimeKind.Utc, paid?.Extends?.Kind, "extends in UTC");
+        Same(48, BankTransfer.Parse(J(reply.Replace("\"hours\":48,", "")))?.Hours, "hours default 48");
+        Same(null, BankTransfer.Parse(J(reply.Replace("\"due\":\"2026-12-17T03:00:00Z\",", "")))?.Due, "no due");
+        // not a bank order
+        foreach (var (json, what) in new[]
+        {
+            ("{}", "empty"), ("null", "null"), ("[]", "a list"), ("""{"error":"login"}""", "an error"),
+            (reply.Replace("\"amount\":19900", "\"amount\":0"), "amount 0"), (reply.Replace("\"amount\":19900", "\"amount\":\"19900\""), "amount as text"),
+            (reply.Replace("\"depositor\":\"SB4821\"", "\"depositor\":\" \""), "no depositor"), (reply.Replace("\"code\":\"SB-ABCD-EFGH\"", "\"code\":\"\""), "no code"),
+            ("""{"code":"SB-ABCD-EFGH","url":"https://example.invalid/pay"}""", "a payment-link order"),
+        })
+            Same(null, BankTransfer.Parse(J(json)), what);
+
+        // formatting
+        Same("19,900원", BankTransfer.Won(19900), "won"); Same("1,234,567원", BankTransfer.Won(1234567), "won millions"); Same("900원", BankTransfer.Won(900), "won small");
+        Same("19900", BankTransfer.Digits(19900), "digits only for the copy button");
+        var kst = TimeZoneInfo.CreateCustomTimeZone("test+9", TimeSpan.FromHours(9), "test+9", "test+9");
+        Same("12월 17일 12:00까지", BankTransfer.DueText(o.Due!.Value, kst), "due in KST");
+        Same("1월 1일 08:05까지", BankTransfer.DueText(new DateTimeOffset(2026, 12, 31, 23, 5, 0, TimeSpan.Zero), kst), "over the new year");
+        Same("12월 17일 03:00까지", BankTransfer.DueText(o.Due!.Value, TimeZoneInfo.Utc), "UTC");
+        Same("입금자명을 SB4821로 바꿔서 정확히 19,900원을 보내 주세요. 금액이나 입금자명이 다르면 확인이 늦어질 수 있어요.", BankTransfer.Instruction(o), "instruction");
+        // errors
+        Check(BankTransfer.OrderError(401, "login").Contains("로그인") && BankTransfer.OrderError(401, "login").Contains("◈ 계정"), "401: log in first");
+        Check(BankTransfer.OrderError(503, "seller info").Contains("판매자 정보"), "503 seller info");
+        Check(BankTransfer.OrderError(503, "sales closed").Contains("살 수 없어요"), "503 sales closed");
+        Check(BankTransfer.OrderError(429, "busy").Contains("잠시 뒤"), "429");
+        Check(BankTransfer.OrderError(500, null).Contains("만들지 못했어요"), "anything else");
+        Check(BankTransfer.ClosedText("SB-ABCD-EFGH", "approved", null).Contains("승인"), "closed: approved");
+        Check(BankTransfer.ClosedText("SB-ABCD-EFGH", "rejected", "기한이 지났어요").Contains("기한이 지났어요"), "closed: the reason");
+        Check(BankTransfer.ClosedText("SB-ABCD-EFGH", "rejected", null).Contains("입금을 확인하지 못했어요"), "closed: no reason");
+        // the account is never written to disk: the order kept on this PC has no field for it
+        var lic = System.IO.File.ReadAllText(System.IO.Path.Combine(FindApp()!, "Services", "License.cs"));
+        var rec = System.Text.RegularExpressions.Regex.Match(lic, @"record PendingOrder\(([^;]*)\);").Groups[1].Value;
+        Check(rec.Length > 0 && !rec.Contains("Bank") && !rec.Contains("Number") && !rec.Contains("Holder") && !rec.Contains("Depositor"), "PendingOrder keeps no account: " + rec);
+    }
+
+    // ------------------------------------------------------------ refund account (support refund request)
+    private static void RefundAccounts()
+    {
+        var (a, e) = BankTransfer.CheckRefundAccount("테스트은행", "000-0000-0000", "홍길동");
+        Check(e == null && a == new RefundAccount("테스트은행", "000-0000-0000", "홍길동"), "all three: sent");
+        (a, e) = BankTransfer.CheckRefundAccount("  테스트은행 ", " 000 0000 0000 ", " 홍길동 ");
+        Check(e == null && a?.Bank == "테스트은행" && a.Number == "00000000000" && a.Holder == "홍길동", "trimmed, spaces out of the number: " + a?.Number);
+        (a, e) = BankTransfer.CheckRefundAccount("", "  ", null);
+        Check(a == null && e == null, "all empty: nothing sent, no error");
+        foreach (var (bank, number, holder, what) in new[]
+        {
+            ("테스트은행", "", "홍길동", "no number"), ("", "000-0000-0000", "홍길동", "no bank"), ("테스트은행", "000-0000-0000", "", "no holder"),
+            ("테스트은행", "00000", "홍길동", "5 characters"), ("테스트은행", new string('0', 31), "홍길동", "31 characters"),
+            ("테스트은행", "000-0000-000a", "홍길동", "a letter"), ("테스트은행", "------", "홍길동", "hyphens only"), ("테스트은행", "000/0000/0000", "홍길동", "slashes"),
+            (new string('가', 21), "000-0000-0000", "홍길동", "bank over 20"), ("테스트은행", "000-0000-0000", new string('가', 21), "holder over 20"),
+        })
+        {
+            (a, e) = BankTransfer.CheckRefundAccount(bank, number, holder);
+            Check(a == null && e is { Length: > 0 } && e.EndsWith("요."), what + ": " + e);
+        }
+        Check(BankTransfer.CheckRefundAccount("테스트은행", "000000", "홍길동").account != null, "6 characters");
+        Check(BankTransfer.CheckRefundAccount("테스트은행", new string('0', 30), "홍길동").account != null, "30 characters");
+        Check(BankTransfer.CheckRefundAccount(new string('가', 20), "000-0000-0000", new string('가', 20)).account != null, "20 characters each");
     }
 
     // ------------------------------------------------------------ LicenseKey (a key pair made here, thrown away after)

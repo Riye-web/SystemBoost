@@ -439,7 +439,7 @@ async function returnClosedHeld(env, D, o, pay, prov) {
   let now = await look(), ok = !!now && now.cancelled >= now.amount;
   if (now && !ok) {
     // looked up just now, under the lock: the whole of it can only go back once
-    const r = await P.refund(env, { pid: code, ppid: pay.ppid, full: true, amount: now.amount, left: now.amount - now.cancelled, reason: "닫힌 주문의 결제", idem: code + "-closed-" + Date.now() });   // a new key a try: the company answers a repeated one with its first answer, a failure too
+    const r = await P.refund(env, { pid: code, ppid: pay.ppid, full: true, amount: now.amount, left: now.amount - now.cancelled, reason: "닫힌 주문의 결제", idem: code + "-closed-" + Date.now() + "-" + hex(6) });   // a new key a try: the company answers a repeated one with its first answer, a failure too
     now = r.ok && r.payment ? r.payment : await look();
     ok = !!now && now.cancelled >= now.amount;
   }

@@ -78,6 +78,11 @@ button.ghost{background:transparent;color:var(--text);border:1px solid var(--lin
 <div id="refundBox" hidden>
 <label><span data-t="reason"></span><select id="reason"></select></label>
 <p class="m note" data-t="refundNeeds"></p>
+<p class="m" data-t="raHead"></p>
+<label><span data-t="raBank"></span><input id="raBank" maxlength="20" autocomplete="off"></label>
+<label><span data-t="raNumber"></span><input id="raNumber" maxlength="30" autocomplete="off" inputmode="numeric"></label>
+<label><span data-t="raHolder"></span><input id="raHolder" maxlength="20" autocomplete="off"></label>
+<p class="m note" data-t="raNote"></p>
 </div>
 <div id="depositBox" hidden>
 <p class="m note" data-t="depositGuide"></p>
@@ -162,7 +167,10 @@ button.ghost{background:transparent;color:var(--text);border:1px solid var(--lin
       sellerLabels: { name: "상호", rep: "대표자", address: "주소", bizNo: "사업자등록번호", mailOrderNo: "통신판매업 신고번호", email: "메일", phone: "전화", hours: "문의 받는 시간" },
       closed: "지금은 문의를 받지 않아요. 보낸 문의는 아래 '내 문의'에서 볼 수 있어요.",
       closedRefunds: "지금은 일반 문의를 받지 않아요. 환불(청약철회) 요청은 그대로 받아요. 다른 문의는 이 페이지의 판매자 정보에 있는 연락처로 보내 주세요. 보낸 문의는 아래 '내 문의'에서 볼 수 있어요.",
-      cat: "문의 종류", subject: "제목", text: "내용", reason: "환불 사유", refundNeeds: "환불 요청에는 주문 코드나 라이선스 키 중 하나가 필요해요.",
+      cat: "문의 종류", subject: "제목", text: "내용", reason: "환불 사유",
+      raHead: "환불 받을 계좌 (계좌이체로 산 경우만)", raBank: "은행", raNumber: "계좌번호", raHolder: "예금주",
+      raNote: "판매자 계좌로 계좌이체해서 산 경우에만 적어요. 환불할 때만 쓰고, 환불을 마치면 지워요. 카드로 샀다면 비워 두세요.",
+      refundNeeds: "환불 요청에는 주문 코드나 라이선스 키 중 하나가 필요해요.",
       order: "주문 코드 (선택)", orderNote: "앱의 '★ 플랜'에서 결제할 때 받은 코드예요. 적은 경우에만 보내요.",
       orderNeed: "주문 코드 (필수)",
       depositGuide: "주문 코드(SB-XXXX-XXXX)를 받고 → 판매자 계좌로 입금하고 → 앱에서 '고객센터에 입금 알리기'를 누르면 → 판매자가 확인한 뒤 24시간 안에 키를 보내요. 24시간은 입금을 알린 때부터예요. 앱 없이 여기서 보내도 같아요. 보내면 주문에 입금을 알렸다고 표시돼요.",
@@ -188,7 +196,8 @@ button.ghost{background:transparent;color:var(--text);border:1px solid var(--lin
              order: "주문 코드 형식(SB-XXXX-XXXX)이 아니에요. 환불 요청에는 주문 코드나 키가 필요해요.", keyId: "라이선스 키나 키 식별 번호 형식이 아니에요.",
              depositOrder: "입금 확인에는 주문 코드(SB-XXXX-XXXX)가 필요해요.", noOrder: "이 주문 코드를 찾지 못했어요. 앱의 '★ 플랜'에서 받은 코드인지 확인해 주세요.",
              "bad key": "이 키를 확인하지 못했어요. 키 전체를 그대로 붙여 넣었는지 확인해 주세요. 키 식별 번호(16자리)만 적어도 보낼 수 있어요.",
-             consent: "보관 안내에 동의해 주세요.", reason: "환불 사유를 고르세요.", lang: "보내지 못했어요.", body: "보내지 못했어요.",
+             consent: "보관 안내에 동의해 주세요.", reason: "환불 사유를 고르세요.",
+             refundAccount: "환불 받을 계좌를 확인해 주세요. 은행, 계좌번호, 예금주를 모두 적고, 계좌번호는 숫자와 -로 6~30자예요.", lang: "보내지 못했어요.", body: "보내지 못했어요.",
              "too large": "내용이 너무 길어요. 줄여서 다시 보내 주세요.",
              busy: "요청이 많아요. 잠시 뒤 다시 보내 주세요.", busyDay: "오늘 받을 수 있는 문의가 다 찼어요. 한국 시간 오전 9시에 다시 열려요.",
              closed503: "지금은 문의를 받지 않아요.",
@@ -337,6 +346,13 @@ button.ghost{background:transparent;color:var(--text);border:1px solid var(--lin
     else if (/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(key)) body.key = key;
     else if (key) { say(msg, TX.err.keyId, true); return; }
     if (cat === "refund") body.refund = { reason: $("reason").value };
+    if (cat === "refund") {
+      var ra = { bank: $("raBank").value.trim(), number: $("raNumber").value.replace(/\s+/g, ""), holder: $("raHolder").value.trim() };
+      if (ra.bank || ra.number || ra.holder) {
+        if (!ra.bank || !ra.holder || !/^[0-9][0-9-]{4,28}[0-9]$/.test(ra.number)) { say(msg, TX.err.refundAccount, true); return; }
+        body.refundAccount = ra;
+      }
+    }
     btn.disabled = true; say(msg, TX.sending);
     // 입금 확인: first the order's "I paid" note (the 24 hours count from it), as the app's button does
     var first = cat === "deposit" ? post("/order/paid", { code: order, payer: $("payer").value.trim() }) : Promise.resolve({ status: 200 });

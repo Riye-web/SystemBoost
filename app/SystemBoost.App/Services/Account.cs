@@ -6,6 +6,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
@@ -58,6 +59,35 @@ public static class Account
         if (r.Id != null && r.Token != null) Keep(new Saved(r.Id, r.Token));
     }
 
+    // ------------------------------------------------------------ the key on this PC goes with the session
+    // The ids of the account's key list as last read (KeysAsync), and whose list it was: at logout they say whether the
+    // key here can be fetched from the account again (License.ReleaseForLogout).
+    private static (string Account, HashSet<string> Ids)? _keysSeen;
+
+    /// The session `was` ended on this PC (logged out here, every device logged out, or ended by the server): the key on
+    /// this PC comes off with it, then the session. Also offline: nothing about the key goes to the server.
+    private static void End(Saved was)
+    {
+        var seen = _keysSeen;
+        bool linked = seen is { } s && s.Account == was.Id && License.KeyId is { } id && s.Ids.Contains(id);
+        License.ReleaseForLogout(was.Id, linked);
+        Keep(null);
+    }
+
+    /// After logging in: the key the last logout of this account took off this PC goes back on (from the kept copy, or
+    /// from the account's key list for a linked key). Nothing happens for another account.
+    private static async Task RestoreKeyAsync()
+    {
+        if (License.Released is not { } r || _saved?.Id != r.Account) return;
+        var key = r.Key;
+        if (key.Length == 0)
+        {
+            var (keys, _) = await KeysAsync();
+            key = keys?.FirstOrDefault(k => k.Id == r.Id && !k.Revoked)?.Key ?? "";
+        }
+        if (key.Length > 0) License.RestoreReleased(key);
+    }
+
     /// One server call. ok: the reply on success; word: the server's error word; error: its text for the screen.
     /// wrong: what "wrong" means for this call (AccountRules.Message).
     private static async Task<(JsonElement? ok, string? word, string? error)> Call(string path, object? body, string? wrong = null)
@@ -75,7 +105,7 @@ public static class Account
             var code = AccountReplies.Text(root, "error");
             // Ended here or on the server: either way it no longer works. Only the session this went out with:
             // the member may have signed in again while it was on its way.
-            if (code == "session" && sent != null && _saved == sent) Keep(null);
+            if (code == "session" && sent != null && _saved == sent) End(sent);
             return (null, code, AccountRules.Message(code, wrong));
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException)
@@ -174,7 +204,7 @@ public static class Account
         if (r is not { } ok) return (error, null);
         var reply = AccountReplies.Login(ok);
         if (reply == null) return (AccountRules.Message(null), null);
-        if (!reply.NeedsCode) KeepSession(reply);
+        if (!reply.NeedsCode) { KeepSession(reply); await RestoreKeyAsync(); }
         return (null, reply);
     }
 
@@ -189,6 +219,7 @@ public static class Account
         var reply = AccountReplies.Login(ok);
         if (reply?.Token == null) return (AccountRules.Message(null), null, true);
         KeepSession(reply);
+        await RestoreKeyAsync();
         return (null, reply, false);
     }
 
@@ -213,11 +244,22 @@ public static class Account
         })).error;
     }
 
+    /// Said before logging out while a key that still runs is on this PC (null: none): logging out takes it off, and logging
+    /// in again to the same account here puts it back (RestoreKeyAsync). A card subscription is billed on regardless.
+    public static string? LogOutKeyNote()
+    {
+        if (License.KeyText() == null || License.Info is not { } i || i.Expires is DateTime end && end <= DateTime.UtcNow) return null;
+        return "로그아웃하면 이 PC의 키도 해제돼요. 같은 계정으로 이 PC에 다시 로그인하면 키가 다시 등록돼요." +
+               (i.Sub != null ? " " + License.SubscriptionGoesOn : "");
+    }
+
+    /// Logs out here. The key on this PC comes off with the session (End).
     public static async Task LogOutAsync()
     {
-        var token = _saved?.Token;
-        Keep(null);   // off this PC first: closing the app or a dead connection must not leave the session on disk
-        if (token != null) await RevokeAsync(token);
+        var was = _saved;
+        if (was == null) return;
+        End(was);   // off this PC first: closing the app or a dead connection must not leave the session on disk
+        await RevokeAsync(was.Token);
     }
 
     /// Ends the session on the server too, so a copy of the token stops working. Best effort: offline or on
@@ -241,6 +283,7 @@ public static class Account
         var (r, error) = await Send("recover", new { id, recovery, next });
         if (r is not { } ok) return (error, null);
         Keep(new Saved(Text(ok, "id")!, Text(ok, "token")!));
+        await RestoreKeyAsync();
         return (null, Text(ok, "recovery"));
     }
 
@@ -295,11 +338,13 @@ public static class Account
 
     public static async Task<string?> LogOutDeviceAsync(string device) => (await Send("logout_device", new { device })).error;
 
-    /// Every session of the account ends, this one too.
+    /// Every session of the account ends, this one too, and the key on this PC comes off with it (End). The other PCs
+    /// take their key off when they next hear from the server that their session ended (Call).
     public static async Task<string?> LogOutAllAsync()
     {
+        var was = _saved;
         var (r, error) = await Send("logout_all", new { keepThis = false });
-        if (r != null) Keep(null);
+        if (r != null && was != null && _saved == was) End(was);
         return error;
     }
 
@@ -332,8 +377,12 @@ public static class Account
 
     public static async Task<(List<AccountKey>? keys, string? error)> KeysAsync()
     {
+        var asked = _saved;
         var (r, error) = await Send("keys");
-        return r is { } ok ? (AccountReplies.Keys(ok), null) : (null, error);
+        if (r is not { } ok) return (null, error);
+        var keys = AccountReplies.Keys(ok);
+        if (asked != null && keys != null) _keysSeen = (asked.Id, keys.Select(k => k.Id).ToHashSet());
+        return (keys, null);
     }
 
     /// A confirmation mail goes to the address the key was bought with; its link links the key.

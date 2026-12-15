@@ -12,7 +12,7 @@
 const RESEND = "https://api.resend.com/emails";
 export const MAIL = { perAddressHour: 5, dayDefault: 90, dayMin: 1, dayMax: 100000, timeoutMs: 10000 };
 export const MAIL_KINDS = ["verify", "already", "reset", "password_changed", "new_device", "backup_used", "recovery_requested",
-                           "recovery_approved", "key_resend", "link_key", "email_added"];
+                           "recovery_approved", "key_resend", "link_key", "email_added", "bank_key"];
 
 export const mailOn = env => !!(String(env?.RESEND_API_KEY || "").trim() && String(env?.MAIL_FROM || "").trim());
 export function mailDay(env) {
@@ -140,6 +140,13 @@ const T = {
                        `플랜: ${planKo(d.plan)}${d.expires ? " · 만료: " + String(d.expires).slice(0, 10) : ""}`],
                 code: d.key,
                 wasnt: "본인이 요청하지 않았다면 이 메일을 무시하세요. 키는 이 메일 주소로만 보냈어요. 키를 다른 사람에게 보여 주지 마세요." }),
+  },
+  bank_key: {   // src/bank.js: the seller confirmed a bank transfer
+    ko: d => ({ subject: "[SystemBoost] 입금을 확인했어요. 라이선스 키를 보내 드려요",
+                body: [`주문 ${d.order || ""}의 입금을 확인했어요. 아래 키는 SystemBoost 앱에 자동으로 들어가고, 회원 계정의 키 목록에도 보여요. 앱에 들어가지 않았다면 '★ 플랜' → '라이선스 키'에 붙여 넣으세요.`,
+                       `플랜: ${planKo(d.plan)}${d.expires ? " · 만료: " + String(d.expires).slice(0, 10) : ""}`],
+                code: d.key,
+                wasnt: "본인이 주문하지 않았다면 이 메일을 무시하고 앱의 고객센터로 알려 주세요. 키를 다른 사람에게 보여 주지 마세요." }),
   },
   link_key: {
     ko: d => ({ subject: "[SystemBoost] 키를 계정에 연결할까요?",

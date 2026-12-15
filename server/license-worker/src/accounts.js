@@ -17,6 +17,7 @@ import { accountsV2Open } from "./accounts_gate.js";
 import { isCommonPassword } from "./common_passwords.js";
 import { mailOn, sendMail } from "./mail.js";
 import { ipBucket } from "./support.js";
+import { sellerMail } from "./seller_mail.js";
 import { base32, newBackupCodes, newSecret, normBackup, otpUri, seal, totpStep, unseal } from "./totp.js";
 
 const CONSENT_OLD = "2026-11-12";   // the sign-up text of apps that send no "consent" (app: AccountPage.SignUp). Only recorded, never asked again
@@ -664,12 +665,13 @@ async function recoveryRequest(env, s, b, ctx, where) {
   const facts = factsOf(b);
   if (!facts) return fail(400, "facts");
   const byEmail = login.includes("@");
-  const t = newToken();
+  const t = newToken(), rid = hex(random(6));
   const r = await db(env, "recovery_request", { ...(byEmail ? { email: login.toLowerCase() } : { id: cleanId(login) }), facts,
-                                                t: await sha(t), rid: hex(random(6)), ip: await s.ip(b.ip), ...where });
+                                                t: await sha(t), rid, ip: await s.ip(b.ip), ...where });
   if (r.error) return r;
   if (r.mail === "recovery_requested" && r.email)
     sendMail(env, ctx, { to: r.email, kind: "recovery_requested", data: { link: link(env, b, "recovery/cancel", t), due: r.due } });
+  if (r.due) await sellerMail(env, ctx, "recovery", { id: rid });   // a request was made (not for an unknown name); seller_mail.js
   return { sent: true };
 }
 

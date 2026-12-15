@@ -84,7 +84,7 @@ assert.deepEqual([sm.sellerMissing, sm.sellerBlocked], [[], false]);
 assert.equal((await setSeller({ ...FULL, mailOrderNo: "   " })).http, 200, "blank is empty");
 s = await status();
 assert.equal(s.sales, "live");
-assert.deepEqual(s.methods, { card: [], manual: [] }, "no plan offered");
+assert.deepEqual(s.methods, { card: [], manual: [], bank: [] }, "no plan offered");
 for (const r of [await manual("yearly"), await card("monthly")]) assert.deepEqual([r.http, r.error], [503, "seller info"]);
 const nOrders = [...kv.keys()].filter(k => k.startsWith("ord:")).length;
 const co = await j("/checkout?plan=monthly&session=abcdefgh-12345678", { method: "POST" });
@@ -120,13 +120,13 @@ assert.equal((await manual("monthly")).http, 503);
 // a config never saved at all: every required field is missing
 kv.delete("config:support");
 assert.deepEqual((await summary()).sellerMissing, ["name", "rep", "address", "bizNo", "mailOrderNo", "email", "phone"]);
-assert.deepEqual((await status()).methods, { card: [], manual: [] });
+assert.deepEqual((await status()).methods, { card: [], manual: [], bank: [] });
 
 // ------------------------------------------------------------ 3. the other modes: a bank-transfer link takes real money in each
 for (const mode of ["test", "off"]) {
   await adm("/sales-mode", { mode });
   s = await status();
-  assert.deepEqual([s.sales, s.methods, s.state.code], [mode, { card: [], manual: [] }, "preparing"], JSON.stringify(s));
+  assert.deepEqual([s.sales, s.methods, s.state.code], [mode, { card: [], manual: [], bank: [] }, "preparing"], JSON.stringify(s));
   const n0 = [...kv.keys()].filter(k => k.startsWith("ord:")).length;
   for (const r of [await manual("yearly"), await card("monthly"), await postJ("/subscription/change", { key: subKey, plan: "yearly" })]) assert.deepEqual([r.http, r.error], [503, "seller info"], mode);
   assert.equal((await postJ("/pay/checkout", { plan: "yearly", kind: "once" })).http, 503, mode + ": payment companies");

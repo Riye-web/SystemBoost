@@ -12,6 +12,7 @@ import { ipTags, overIp } from "./iplimit.js";
 import { preorderAdmin, preorderPublic, preorderUnsubscribe } from "./preorder.js";
 import { purchaseNote } from "./purchase_note.js";
 import { alertOn, dueForReminder, paidText, reminderText, sellerAlert } from "./seller_alert.js";
+import { sellerMail, sellerMailAdmin } from "./seller_mail.js";
 import { totpStep } from "./totp.js";
 import { metricsAdmin } from "./metrics.js";
 import { cancelSub as payCancelSub, getPay, getSub, isPaySub, mockOn, payAdmin, payMovePrice, payOpen, payRenewals, payRoute } from "./pay/core.js";
@@ -19,6 +20,7 @@ import { KEEP_PAID, KEEP_UNPAID, orderPaidFor } from "./pay/util.js";
 import { PRICE_WON } from "./pay/prices.js";
 import { keepMark, keepRecord, keepTtl, sweepKeys } from "./key_keep.js";
 import { OVERRIDES, overrideBlocks, salesOverride, salesState } from "./sales_state.js";
+import { bankAdmin, bankCancel, bankConfirm, bankOrder, bankOrderView, bankPlans, claimClosed, expireBankOrders } from "./bank.js";
 export { Stats } from "./stats.js";
 // SystemBoost license server (Cloudflare Workers, free plan is enough).
 //
@@ -42,11 +44,14 @@ export { Stats } from "./stats.js";
 //   POST /order?plan=…           app gets an order code (SB-XXXX-XXXX) to write in the payment memo;
 //                                the owner confirms the payment and issues the key for that code in /admin,
 //                                and the app (polling /claim?session=<code>) pops it up
+//   POST /order?plan=…&method=bank, POST /order/bank {code}
+//                                bank transfer to the seller's own account (src/bank.js): off until the seller enters
+//                                the account in the dashboard and switches it on
 //   GET  /check?id=<key id>      {revoked} - the app asks this at start (offline = keeps working)
 //   POST /ping                   usage statistics from a running app -> {next: seconds until the next ping}
 //   /support/*, GET /help        customer support and refund requests (src/support.js, src/help_page.js)
-//   GET  /privacy                the privacy policy, Korean only (?lang=en: the same page), src/privacy_page.js; before accounts v2
-//                                start (ACCOUNTS_V2_FROM) the policy of then, src/privacy_prev_page.js, and ?next=1 the new one
+//   GET  /privacy                the privacy policy, Korean only (?lang=en: the same page), src/privacy_page.js; before it is in
+//                                force (PRIVACY_FROM) the policy of then, src/privacy_prev_page.js, and ?next=1 the new one
 //   GET  /terms                  the licence agreement as the app shows it, Korean only (?lang=en: the same page), src/terms_page.js
 //   GET  /compat/latest          the signed game compatibility list for the app's protection mode (src/compat.js)
 //   /pay/*                       the payment layer (src/pay/core.js): checkout through a payment company (Toss Payments,
@@ -178,11 +183,12 @@ async function sellerBlocked(env) { return sellerGaps(await supportConfig(env)).
 const sellerInfo = () => json({ error: "seller info" }, 503);
 
 async function openPlans(env, ov) {   // plans the app may sell right now, per method
-  if (await sellerBlocked(env)) return { methods: { card: [], manual: [] } };
+  if (await sellerBlocked(env)) return { methods: { card: [], manual: [], bank: [] } };
   ov = ov || (await salesOverride(env));   // the seller's sales state: preparing / paused / maintenance, or paused plans
   const keep = p => !overrideBlocks(ov, p);
   return { methods: { card: (await cardOpen(env)) ? (await cardPlans(env)).filter(keep) : [],
-                      manual: Object.keys(await payLinks(env)).filter(p => PLANS[p] && (seatsOf(p) === 1 || bundleOpen(env)) && keep(p)) } };
+                      manual: Object.keys(await payLinks(env)).filter(p => PLANS[p] && (seatsOf(p) === 1 || bundleOpen(env)) && keep(p)),
+                      bank: await bankPlans(env, keep) } };
 }
 /** The seller's override, or 판매 준비 중 while their details are incomplete (nothing is for sale then). */
 async function shownOverride(env, mode) {
@@ -195,7 +201,7 @@ async function statusRoute(env) {
   const mode = await salesMode(env), ov = await shownOverride(env, mode);
   const open = await openPlans(env, ov);
   const pay = await payOpen(env, PAY_DEPS, mode);
-  const state = salesState(ov, { manual: open.methods.manual, ls: open.methods.card, pay }, PLANS, pay.prices);
+  const state = salesState(ov, { manual: open.methods.manual, ls: open.methods.card, bank: open.methods.bank, pay }, PLANS, pay.prices);
   const r = json({ sales: mode, ...open, state });
   r.headers.set("cache-control", "public, max-age=60");
   return r;
@@ -260,8 +266,9 @@ async function order(req, url, env) {
   const { methods } = await openPlans(env);
   let method = url.searchParams.get("method");
   if (!method) method = methods.card.includes(plan) ? "card" : "manual";
-  if (!["card", "manual"].includes(method) || !methods[method].includes(plan)) return json({ error: "sales closed" }, 503);
+  if (!["card", "manual", "bank"].includes(method) || !methods[method].includes(plan)) return json({ error: "sales closed" }, 503);
   if (await overIp(req, env, "order", IP_LIMIT.order)) return json({ error: "busy" }, 429);
+  if (method === "bank") return bankOrder(req, env, BANK_DEPS, plan, await readJson(req));
   const extendFrom = method === "manual" && seatsOf(plan) === 1 ? await extendable(env, (await readJson(req)).key, plan) : null;
   const pub = await takePublic(env, 1);   // the order's own write (ord:)
   if (pub === "full") return json({ error: "busy" }, 429);
@@ -270,9 +277,7 @@ async function order(req, url, env) {
     if (n >= 300) return json({ error: "busy" }, 429);
     await env.LICENSES.put("count:orders:" + now().slice(0, 10), String(n + 1), { expirationTtl: 60 * 60 * 48 });
   }
-  const A = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789", r = crypto.getRandomValues(new Uint8Array(8));
-  const c = [...r].map(b => A[b % A.length]).join("");
-  const code = "SB-" + c.slice(0, 4) + "-" + c.slice(4);
+  const code = newCode();
   let payUrl, ticket = 0;
   if (method === "card") { payUrl = await lsCheckout(env, plan, code); if (!payUrl) return json({ error: "checkout failed" }, 502); }
   else if (url.searchParams.get("ticket") === "1") {
@@ -295,6 +300,12 @@ async function order(req, url, env) {
 // Anyone with a code can call this, so it writes KV only when something changes: requested -> paid, or a new
 // payer / memo, at most PAID_EDITS times after the first. Repeating the same note is answered without a write.
 // The first note (requested -> paid) also tells the seller's Discord (seller_alert.js: code, plan, time left only).
+function newCode() {
+  const A = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789", r = crypto.getRandomValues(new Uint8Array(8));
+  const c = [...r].map(b => A[b % A.length]).join("");
+  return "SB-" + c.slice(0, 4) + "-" + c.slice(4);
+}
+
 async function orderPaid(req, url, env, ctx) {
   const b = await readJson(req);
   const code = String(url.searchParams.get("code") || b.code || "").toUpperCase();
@@ -319,6 +330,7 @@ async function orderPaid(req, url, env, ctx) {
   o.msg = msg;
   await putOrder(env, o);
   if (first) await later(ctx, sellerAlert(env, paidText(o.code, PLANS[o.plan] || o.plan, o.paidAt)));
+  if (first) await sellerMail(env, ctx, "deposit", { order: o.code });   // seller_mail.js, if on
   return json({ status: "paid" });
 }
 // Work the answer must not wait for (the Worker keeps running it); awaited where there is no ctx (tests).
@@ -413,6 +425,7 @@ export default {
       if (req.method === "GET" && url.pathname === "/version") return json({ release: /^[0-9a-f]{40}$/.test(env.RELEASE || "") ? env.RELEASE : "" });
       if (req.method === "POST" && url.pathname === "/order") return await order(req, url, env);
       if (req.method === "POST" && url.pathname === "/order/paid") return await orderPaid(req, url, env, ctx);
+      if (req.method === "POST" && url.pathname === "/order/bank") return await bankOrderView(req, env, BANK_DEPS);
       if (req.method === "GET" && url.pathname === "/check") return await check(url, env);
       if (req.method === "POST" && url.pathname === "/ping") return await ping(req, env);
       if (req.method === "POST" && url.pathname === "/referral") return await referral(req, env);
@@ -436,6 +449,7 @@ export default {
     ctx.waitUntil(stats(env, "/tick"));
     ctx.waitUntil(accounts(env, "ping", {}));
     ctx.waitUntil(depositReminders(env, Number(event?.scheduledTime) || Date.now()));
+    ctx.waitUntil(expireBankOrders(env, BANK_DEPS, Number(event?.scheduledTime) || Date.now()));   // bank orders past their deadline
     ctx.waitUntil(payRenewals(env, PAY_DEPS, Number(event?.scheduledTime) || Date.now()));   // payment-layer subscriptions due
     ctx.waitUntil(sweepKeys(env, { keyId, audit }, Number(event?.scheduledTime) || Date.now()).catch(() => {}));   // key records whose time is over, once a day
   },
@@ -894,6 +908,8 @@ async function claim(s, env) {
     return json({ status: "ready", key, ...(Array.isArray(keys) && keys.length > 1 ? { keys } : {}) });
   }
   const o = CODE_RE.test(s) ? await getOrder(env, s) : null;
+  const closed = claimClosed(o);
+  if (closed) return json(closed);
   if (o?.status === "rejected") return json({ status: "rejected", reason: o.reason || "" });
   return json({ status: "pending", order: o?.status || "" });
 }
@@ -1265,9 +1281,17 @@ async function admin(req, url, env, ctx) {
     const { status = 200, ...r } = await payAdmin(env, PAY_DEPS, route, body, url);
     return json(r, status, false);
   }
+  if (route === "GET /bank" || route.startsWith("POST /bank/")) {
+    const { status = 200, ...r } = await bankAdmin(env, BANK_DEPS, route, body);
+    return json(r, status, false);
+  }
   if (route === "GET /announce" || route.startsWith("POST /announce/")) {
     const r = await announce(env, route, body, (action, detail) => audit(env, "admin", action, detail));
     return json(r, r.status || 200, false);
+  }
+  if (route === "GET /seller-mail" || route.startsWith("POST /seller-mail")) {
+    const { status = 200, ...r } = await sellerMailAdmin(env, route, body, url, (action, detail) => audit(env, "admin", action, detail));
+    return json(r, status, false);
   }
   if (route === "GET /support" || route === "POST /support" || route.startsWith("GET /support/") || route.startsWith("POST /support/")) {
     const { status = 200, ...r } = await supportAdmin(env, route, body, url, SUPPORT);
@@ -1436,7 +1460,7 @@ async function admin(req, url, env, ctx) {
     // the sales state (src/sales_state.js): only the override is set here; card and subscription are never set by hand
     case "GET /sales-state": {
       const mode = await salesMode(env), ov = await salesOverride(env), shown = await shownOverride(env, mode), open = await openPlans(env, shown), pay = await payOpen(env, PAY_DEPS, mode);
-      return json({ override: ov, overrides: OVERRIDES, sellerMissing: sellerGaps(await supportConfig(env)), state: salesState(shown, { manual: open.methods.manual, ls: open.methods.card, pay }, PLANS, pay.prices) }, 200, false);
+      return json({ override: ov, overrides: OVERRIDES, sellerMissing: sellerGaps(await supportConfig(env)), state: salesState(shown, { manual: open.methods.manual, ls: open.methods.card, bank: open.methods.bank, pay }, PLANS, pay.prices) }, 200, false);
     }
     case "POST /sales-state": {
       const st = String(body.state ?? "auto");
@@ -1692,6 +1716,9 @@ const ACCOUNT_DEPS = {
   keyId,
 };
 PAY_DEPS.accountDeps = ACCOUNT_DEPS;
+// What src/bank.js uses from here.
+const BANK_DEPS = { getOrder, putOrder, adminIssue, audit, accounts, stats, takePublic, overIp, json, readJson, extendable, emailKeep, unb64url, PRICE_WON,
+                    iso: ms => new Date(ms).toISOString().replace(/\.\d+Z$/, "Z"), newCode };
 // A key a member may link to the account: issued here, registered in this spelling, not revoked under either signature.
 // Unlike heldKey() a key that has run out may be linked (the member still sees it in the list).
 async function linkableKey(env, text) {
@@ -1794,6 +1821,8 @@ async function approveOrder(env, b) {
   if (o.status === "refunded") return { http: 409, body: { error: "환불한 주문이에요" } };
   // a payment-company order is approved by the company's confirmed payment only (src/pay/core.js), never by hand
   if (o.method === "pg") return { http: 409, body: { error: "결제 회사(카드) 주문은 결제가 확인되면 자동으로 승인돼요. 손으로 승인하지 않아요" } };
+  // a bank transfer: the same once-only confirmation as the 계좌이체 tab (src/bank.js)
+  if (o.method === "bank") { const { status = 200, ...r } = await bankConfirm(env, BANK_DEPS, { code: o.code, late: b.late === true }); return { http: status, body: r }; }
   const r = await adminIssue(env, { code: o.code, plan: o.plan, email: b.email, note: b.note || [o.payer, o.msg].filter(Boolean).join(" · ") });
   if (!r.error && o.ticket) await accounts(env, "ticket/used", { order: o.code });
   return { http: r.error ? 400 : 200, body: r };
@@ -1806,6 +1835,7 @@ async function rejectOrder(env, b) {
   // a card order may be paid at the company at any moment (the buyer's window can still be open): its payment decides,
   // and a payment for a closed order would stay with the seller. It is never rejected by hand; unpaid, it simply expires.
   if (o.method === "pg") return { http: 409, body: { error: "결제 회사(카드) 주문은 거절하지 않아요. 결제되면 자동으로 키가 발급되고, 결제되지 않으면 그대로 끝나요" } };
+  if (o.method === "bank") { const { status = 200, ...r } = await bankCancel(env, BANK_DEPS, { code: o.code, reason: b.reason }); return { http: status, body: r }; }
   o.status = "rejected"; o.reason = String(b.reason || "").trim().slice(0, 100) || "결제를 확인하지 못했어요";
   await putOrder(env, o);
   if (o.ticket) await accounts(env, "ticket/release", { order: o.code });

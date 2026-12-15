@@ -503,9 +503,30 @@ public sealed partial class AccountPage : UserControl
 
     private static Control LogOut()
     {
-        var go = Ui.Button("로그아웃", "ghost");
-        go.Click += async (_, _) => { go.IsEnabled = false; await Account.LogOutAsync(); };
-        return Left(go);
+        var msg = Message();
+        var p = new StackPanel { Spacing = 10 };
+        p.Children.Add(Left(LogOutButton("로그아웃", msg)));
+        p.Children.Add(msg);
+        return p;
+    }
+
+    /// Logs out of this PC. With a key on this PC the first click says that logging out takes it off, the second logs out.
+    private static Button LogOutButton(string text, TextBlock msg)
+    {
+        var go = Ui.Button(text, "ghost");
+        go.Click += async (_, _) =>
+        {
+            if (go.Tag is not "armed" && Account.LogOutKeyNote() is { } note)
+            {
+                go.Tag = "armed";
+                go.Content = "한 번 더 누르면 로그아웃해요";
+                msg.Text = note;
+                return;
+            }
+            go.IsEnabled = false;
+            await Account.LogOutAsync();
+        };
+        return go;
     }
 
     private Control Invite(AccountProfile m)

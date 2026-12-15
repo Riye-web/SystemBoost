@@ -133,6 +133,7 @@ public static class License
         try { File.WriteAllText(HowFile, how); }
         catch (Exception) { }   // only the wording on the account page depends on it
         _info = info; _loaded = true;
+        if (Released is { } released && released.Id == IdOf(key)) try { File.Delete(ReleasedFile); } catch (Exception) { }   // the key logging out took off is back
         _lastRevocationCheck = DateTime.MinValue;   // a new key is asked about at once, not up to 20 hours later
         if (System.Threading.Volatile.Read(ref _checksStarted) == 1) _ = System.Threading.Tasks.Task.Run(() => RenewIfNeededAsync());
         RaiseChanged();
@@ -188,6 +189,55 @@ public static class License
         try { File.Delete(KeyFile); } catch (Exception) { }
         _info = null;
         RaiseChanged();
+    }
+
+    // ---------------------------------------------------------- logging out of the account takes the key off this PC
+    // Every way a session ends here (로그아웃, 이 기기 로그아웃, 모든 기기 로그아웃, a session the server ended) takes the key
+    // off through Deactivate, as '이 기기에서 해제' does. That is all of it: the server binds a key to no PC or seat, so
+    // there is nothing to tell it and nothing to retry offline. The stopped list (stopped-keys.txt) is not touched.
+    // So that a paid key is not lost by it, released-key.json says which key went and for which account: logging in to that
+    // account again here registers it again. A key the account's key list holds (linked, or bought with its email) is
+    // fetched from that list then, and its text is not kept here. Any other key (typed in by hand, an invite or reward key,
+    // or not known to be linked: offline, an older server, a session the server ended) is kept here as it was in
+    // license.key, and the plan page shows it to copy or register again without the account.
+    public sealed record ReleasedKey(string Key, string Id, string How, string Account, DateTime Released);
+    private static string ReleasedFile => Path.Combine(Platform.DataDir, "released-key.json");
+
+    /// The key the last logout took off this PC, or null.
+    public static ReleasedKey? Released
+    {
+        get
+        {
+            try { return File.Exists(ReleasedFile) ? JsonSerializer.Deserialize<ReleasedKey>(File.ReadAllText(ReleasedFile)) : null; }
+            catch (Exception) { return null; }
+        }
+    }
+
+    public static void ForgetReleased()
+    {
+        try { File.Delete(ReleasedFile); } catch (Exception) { }
+        RaiseChanged();
+    }
+
+    /// The session of `account` ended on this PC: its key comes off (Deactivate). linked: the account's key list holds the
+    /// key (then only its id is kept here). A key the server stopped is not kept: it opens nothing anyway.
+    public static void ReleaseForLogout(string account, bool linked)
+    {
+        if (KeyText() is not { } raw) return;
+        var key = Canonical(raw);
+        if (!KnownStopped(key))
+            try { File.WriteAllText(ReleasedFile, JsonSerializer.Serialize(new ReleasedKey(linked ? "" : key, IdOf(key), How, account, DateTime.UtcNow))); }
+            catch (Exception) { }
+        Deactivate();
+    }
+
+    /// Registers again the key the last logout took off (key: its text, from the kept copy or the account's key list).
+    /// Not over a key this PC holds now that would be lost by it. Null when it is on again, else why not.
+    public static string? RestoreReleased(string key)
+    {
+        if (Released is not { } r || IdOf(Canonical(key)) != r.Id) return "로그아웃할 때 해제한 키가 아니에요";
+        if (WouldReplace(key) is { } lose) return KeptText(lose);
+        return Activate(key, r.How);   // Activate forgets the kept copy once the key is on again
     }
 
     /// A key the user typed or pasted (the refund form), with its id. Checked by its signature and read also when it has
@@ -340,6 +390,7 @@ public static class License
             if (o != null) { list.Remove(o); Save(); if (keep) Stop(o); }
             if (!keep) DropStopped(code);
         }
+        lock (BankOrders) BankOrders.Remove(code);
     }
 
     private static void Stop(PendingOrder o)
@@ -362,7 +413,8 @@ public static class License
         if (o == null) return "주문이 없어요";
         try
         {
-            var r = await PostJsonAsync("/order/paid", new { code = o.Code, payer, msg = memo });
+            // a bank-transfer order needs no payer: its depositor code identifies the transfer
+            var r = await PostJsonAsync("/order/paid", payer.Length == 0 && memo.Length == 0 ? (object)new { code = o.Code } : new { code = o.Code, payer, msg = memo });
             if (r.StatusCode == System.Net.HttpStatusCode.BadRequest)   // a worker from before 2026-11-12 reads the code from the address only
             {
                 var body = new System.Net.Http.StringContent(JsonSerializer.Serialize(new { payer, msg = memo }), Encoding.UTF8, "application/json");
@@ -374,6 +426,7 @@ public static class License
                     : "요청이 많아요. 잠시 뒤 다시 시도하세요.";
             if (!r.IsSuccessStatusCode) return "알리지 못했어요. 잠시 뒤 다시 시도하세요.";
             UpdatePending(o.Code, x => x with { Status = "paid", PaidAt = x.PaidAt ?? DateTime.UtcNow });
+            lock (BankOrders) if (BankOrders.TryGetValue(o.Code, out var b)) BankOrders[o.Code] = b with { Status = "paid" };
             return null;
         }
         catch (Exception) { return "결제 서버에 연결하지 못했어요. 인터넷 연결을 확인하세요."; }
@@ -586,7 +639,7 @@ public static class License
     // plan tier; the server then counts the new period from that key's end (servers before this ignore it).
     private static string? KeyToExtend(string plan, string method)
     {
-        if (method != "manual" || plan.Contains("_x") || Info is not { Expires: not null } cur || !KeyActive) return null;
+        if (method is not ("manual" or "bank") || plan.Contains("_x") || Info is not { Expires: not null } cur || !KeyActive) return null;
         if (Rank(cur) != RankOfPlan(plan)) return null;   // an upgrade starts on approval, as the server does it
         return KeyText() is { } raw ? Canonical(raw) : null;
     }
@@ -625,6 +678,83 @@ public static class License
             return (code, url, null);
         }
         catch (Exception) { return (null, null, "결제 서버에 연결하지 못했어요. 인터넷 연결을 확인하세요."); }
+    }
+
+    // ---------------------------------------------------------- 계좌이체 (BankTransfer.cs)
+    // The member pays into the seller's account with the depositor code as 입금자명; the seller approves and the key
+    // comes like a manual order's (/claim). The account, amount and depositor code are kept in memory only, never on
+    // disk: after a restart the plan page asks /order/bank again.
+    private static readonly System.Collections.Generic.Dictionary<string, BankOrder> BankOrders = new();
+    /// What this session knows of a bank order (null: ask BankOrderAsync).
+    public static BankOrder? BankOrderOf(string code) { lock (BankOrders) return BankOrders.TryGetValue(code, out var o) ? o : null; }
+    private static void KeepBank(BankOrder o) { lock (BankOrders) BankOrders[o.Code] = o; }
+
+    private static string? ErrorWord(string body)
+    {
+        try { using var doc = JsonDocument.Parse(body); return doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("error", out var e) && e.ValueKind == JsonValueKind.String ? e.GetString() : null; }
+        catch (JsonException) { return null; }
+    }
+
+    /// A bank-transfer order for a single plan, made with the member's session (required). error: a message for the user.
+    public static async System.Threading.Tasks.Task<(BankOrder? order, string? error)> CreateBankOrderAsync(string plan, string price = "")
+    {
+        if (!ServerConfigured) return (null, "결제 준비 중이에요. 결제가 열리면 여기서 바로 살 수 있어요.");
+        if (Account.Token is not { } session) return (null, BankTransfer.OrderError(401, "login"));
+        try
+        {
+            using var req = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Post,
+                $"{ServerUrl}/order?plan={Uri.EscapeDataString(plan)}&method=bank");
+            req.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", session);
+            if (KeyToExtend(plan, "bank") is { } held)   // 기간 연장, as for manual orders: the key in the body, never in the address
+                req.Content = new System.Net.Http.StringContent(JsonSerializer.Serialize(new { key = held }), Encoding.UTF8, "application/json");
+            using var r = await Http.SendAsync(req);
+            var text = await r.Content.ReadAsStringAsync();
+            if (!r.IsSuccessStatusCode) return (null, BankTransfer.OrderError((int)r.StatusCode, ErrorWord(text)));
+            using var doc = JsonDocument.Parse(text);
+            if (BankTransfer.Parse(doc.RootElement) is not { } o) return (null, "주문을 만들지 못했어요. 잠시 뒤 다시 시도하세요.");
+            KeepBank(o);
+            AddPending(new PendingOrder(o.Code, plan, DateTime.UtcNow, "", "bank", Extends: o.Extends, Price: price));
+            return (o, null);
+        }
+        catch (Exception) { return (null, "결제 서버에 연결하지 못했어요. 인터넷 연결을 확인하세요."); }
+    }
+
+    /// The instructions of a bank order still open (POST /order/bank), or why there are none (Message).
+    public sealed record BankLookup(BankOrder? Order, string? Message);
+
+    public static async System.Threading.Tasks.Task<BankLookup> BankOrderAsync(string code)
+    {
+        if (!ServerConfigured) return new(null, "결제 준비 중이에요.");
+        try
+        {
+            using var r = await PostJsonAsync("/order/bank", new { code });
+            var text = await r.Content.ReadAsStringAsync();
+            switch ((int)r.StatusCode)
+            {
+                case 404: return new(null, $"서버에서 주문 {code}을 찾지 못했어요. 판매자가 지웠거나 기간이 지난 주문일 수 있어요.");
+                case 409:
+                    string? st = null, reason = null;
+                    try
+                    {
+                        using var c = JsonDocument.Parse(text);
+                        if (c.RootElement.ValueKind == JsonValueKind.Object)
+                        {
+                            if (c.RootElement.TryGetProperty("status", out var s) && s.ValueKind == JsonValueKind.String) st = s.GetString();
+                            if (c.RootElement.TryGetProperty("reason", out var x) && x.ValueKind == JsonValueKind.String) reason = x.GetString();
+                        }
+                    }
+                    catch (JsonException) { }
+                    return new(null, BankTransfer.ClosedText(code, st, reason));
+                case 429: return new(null, "요청이 많아요. 잠시 뒤 다시 시도하세요.");
+            }
+            if (!r.IsSuccessStatusCode) return new(null, "입금 안내를 불러오지 못했어요. 잠시 뒤 다시 시도하세요.");
+            using var doc = JsonDocument.Parse(text);
+            if (BankTransfer.Parse(doc.RootElement) is not { } o) return new(null, "입금 안내를 읽지 못했어요. 잠시 뒤 다시 시도하세요.");
+            KeepBank(o);
+            if (o.Status == "paid") UpdatePending(code, x => x.Status == "paid" ? x : x with { Status = "paid", PaidAt = x.PaidAt ?? DateTime.UtcNow });
+            return new(o, null);
+        }
+        catch (Exception) { return new(null, "결제 서버에 연결하지 못했어요. 인터넷 연결을 확인하세요."); }
     }
 
     /// "sb abcd-efgh", "SB－ABCD－EFGH", "SBABCDEFGH" -> "SB-ABCD-EFGH"; null when the text is not an order code.

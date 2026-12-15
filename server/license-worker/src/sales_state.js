@@ -18,7 +18,9 @@ export const SALES_LABELS = Object.freeze({
   subscription: "정기구독 가능", paused: "신규 판매 일시 중단", maintenance: "점검 중",
 });
 export const OVERRIDES = ["auto", "preparing", "paused", "maintenance"];
-const RANK = { subscription: 3, card: 2, manual: 1 };
+const RANK = { subscription: 3, card: 2, manual: 1, bank: 0 };
+// bank transfer has no code of its own: apps up to 0.9.2 know only the codes above, so it shows as "manual"
+const codeOf = m => m === "bank" ? "manual" : m;
 
 export async function salesOverride(env) {
   let o = {};
@@ -33,7 +35,7 @@ export const overrideBlocks = (ov, plan) => ov.state !== "auto" || (!!plan && ov
 
 /**
  * The state as /status shows it. open: what is really open, per method:
- *   manual: [plans with a payment link], ls: [plans with a Lemon Squeezy card subscription],
+ *   manual: [plans with a payment link], bank: [plans open for bank transfer (src/bank.js)], ls: [plans with a Lemon Squeezy card subscription],
  *   pay: {once: [plans], sub: [plans]} of the payment layer (configured companies only).
  * names: plan -> Korean name; prices: plan -> {once, sub} (KRW, the server's table) for the payment layer's plans.
  */
@@ -42,17 +44,18 @@ export function salesState(ov, open, names, prices = {}) {
   for (const plan of Object.keys(names)) {
     const methods = [];
     if (open.manual.includes(plan)) methods.push("manual");
+    if ((open.bank || []).includes(plan)) methods.push("bank");   // the seller's own account (src/bank.js); counts as manual below
     if (open.pay.once.includes(plan)) methods.push("card");
     if (open.pay.sub.includes(plan) || open.ls.includes(plan)) methods.push("subscription");
     const blocked = overrideBlocks(ov, plan);
-    const best = methods.sort((a, b) => RANK[b] - RANK[a])[0];
+    const best = codeOf(methods.sort((a, b) => RANK[b] - RANK[a])[0]);
     const code = ov.state !== "auto" ? ov.state : ov.plans[plan] === "paused" ? "paused" : best || "preparing";
     products[plan] = { name: names[plan], code, label: SALES_LABELS[code], methods: blocked ? [] : methods, buy: !blocked && methods.length > 0,
                        ...(prices[plan] ? { price: prices[plan] } : {}) };
   }
   let code = ov.state;
   if (code === "auto") {
-    const best = Object.values(products).flatMap(p => p.methods).sort((a, b) => RANK[b] - RANK[a])[0];
+    const best = codeOf(Object.values(products).flatMap(p => p.methods).sort((a, b) => RANK[b] - RANK[a])[0]);
     code = best || "free";
   }
   return { code, label: SALES_LABELS[code], free: true, products, labels: SALES_LABELS, ...(ov.note ? { note: ov.note } : {}), ...(ov.updated ? { updated: ov.updated } : {}) };

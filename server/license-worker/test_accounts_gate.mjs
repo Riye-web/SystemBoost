@@ -5,7 +5,8 @@
 // mailed link, "last used" time or time of a wrong password, and no device, address, country or login-name hash.
 // This runs that server (its src/ from git, in a temporary folder, on its own SQL) beside today's Worker and sends both the
 // same requests: the replies and what goes to the database must match. Then /privacy before and after the start, the
-// switch at the start, and a missing or broken ACCOUNTS_V2_FROM. Made-up keys and passwords only; nothing leaves this process.
+// switch at the start, and a missing or broken ACCOUNTS_V2_FROM. Last, PRIVACY_FROM: the new privacy policy in force before
+// accounts v2 start, with its box about members. Made-up keys and passwords only; nothing leaves this process.
 //   node test_accounts_gate.mjs        (PGlite: npm ci --ignore-scripts; needs git with commit 776dd71)
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -19,9 +20,9 @@ import { pgcrypto } from "@electric-sql/pglite/contrib/pgcrypto";
 import { SELLER_SET } from "./fake_seller.mjs";
 import worker from "./src/index.js";
 import { fakeStats } from "./fake_stats.mjs";
-import { accountsV2Day, accountsV2From, accountsV2Open } from "./src/accounts_gate.js";
+import { accountsV2Day, accountsV2From, accountsV2Open, privacyDay, privacyFrom, privacyOpen } from "./src/accounts_gate.js";
 import { PRIVACY_HTML } from "./src/privacy_page.js";
-import { PRIVACY_KEEP_CSS } from "./src/support.js";
+import { PRIVACY_KEEP_CSS, PRIVACY_MEMBERS, PRIVACY_MEMBERS_CSS } from "./src/support.js";
 import { PRIVACY_PREV_HTML } from "./src/privacy_prev_page.js";
 import { DEFAULT_FAQ, PRIVACY_EMPTY, PRIVACY_PRE_CSS } from "./src/support.js";
 
@@ -531,5 +532,100 @@ ok((await after("/privacy?lang=en")).text.includes("시행일: 2027년 1월 1일
 // /help and /terms are as they were; the FAQ dates what starts with accounts v2
 ok(DEFAULT_FAQ.ko.some(f => f.a.startsWith("2027년 1월 1일부터 메일 주소를 확인한 회원은") && f.a.includes("2027년 1월 1일부터 앱에서 계정 복구를 요청하세요")));
 eq(DEFAULT_FAQ.en, undefined, "the FAQ is Korean only");
+
+// ---------------------------------------------------------------- 8. PRIVACY_FROM: the new policy before accounts v2 start
+// Sections 5 to 7 ran without PRIVACY_FROM (as before it existed). Here the value of wrangler.toml: the policy of
+// 2026-11-13 until then, the new one from then with the member box until accounts v2 start, then the new one alone.
+const pfToml = /^PRIVACY_FROM = "([^"]*)"$/m.exec(toml);
+ok(pfToml && toml.indexOf(pfToml[0]) > toml.indexOf("[vars]"), "wrangler.toml [vars] sets PRIVACY_FROM");
+const PF = pfToml[1];
+eq(PF, "2026-12-25T00:00:00+09:00");
+eq(START, "2027-01-01T00:00:00+09:00", "accounts v2 still start on 2027-01-01");
+eq(privacyFrom({ PRIVACY_FROM: PF, ACCOUNTS_V2_FROM: START }), Date.parse("2026-12-24T15:00:00Z"));
+eq(privacyDay({ PRIVACY_FROM: PF, ACCOUNTS_V2_FROM: START }), "2026-12-25");
+eq(privacyOpen({ PRIVACY_FROM: PF, ACCOUNTS_V2_FROM: START }, Date.parse("2026-12-24T14:59:59.999Z")), false, "one millisecond before: not yet");
+eq(privacyOpen({ PRIVACY_FROM: PF, ACCOUNTS_V2_FROM: START }, Date.parse("2026-12-24T15:00:00Z")), true, "at the instant: in force");
+eq(privacyFrom({ PRIVACY_FROM: "2027-02-01T00:00:00+09:00", ACCOUNTS_V2_FROM: START }), Date.parse(START), "never after accounts v2 start");
+eq(privacyFrom({ PRIVACY_FROM: PF }), Date.parse(PF), "without a valid ACCOUNTS_V2_FROM it stands alone");
+for (const bad of [undefined, "", "2026-12-25", PF + " ", "2026-12-25T00:00:00", "2026-02-30T00:00:00+09:00", "tomorrow", Date.parse(PF)]) {
+  const env = { ACCOUNTS_V2_FROM: START, ...(bad === undefined ? {} : { PRIVACY_FROM: bad }) };
+  eq(privacyFrom(env), Date.parse(START), "not an instant, so accounts v2's start as before: " + String(bad));
+  ok(Number.isNaN(privacyFrom({ PRIVACY_FROM: bad })), "and nothing without that either: " + String(bad));
+}
+eq(privacyOpen(undefined), false);
+{
+  const saved = (await adm(N, "/support/config")).config;
+  await adm(N, "/support/config", { ...saved, privacy: { ...saved.privacy, effectiveDate: config.effectiveDate } });
+}
+const withPF = { ...N.env, ACCOUNTS_V2_FROM: START, PRIVACY_FROM: PF }, without = { ...N.env, ACCOUNTS_V2_FROM: START };
+delete without.PRIVACY_FROM;
+const atIso = (iso, path, env) => at(iso, () => call(N, path, {}, env))();
+const T1 = "2026-12-24T23:59:59+09:00", T2 = "2026-12-28T12:00:00+09:00", T3 = "2027-01-02T09:00:00+09:00";
+const MEMBER_BOX = /<div class="membernote" id="members-note">(.*?)<\/div>\n(?=<nav class="toc")/;
+const memberParas = d => PRIVACY_MEMBERS(d).map(t => "<p>" + t.replace(/'/g, "&#39;") + "</p>").join("");
+const noMembers = r => r.text.replace(PRIVACY_MEMBERS_CSS, "").replace(MEMBER_BOX, "");
+{
+  // before PRIVACY_FROM: today's page, the notice dated from PRIVACY_FROM
+  const old = await atIso(T1, "/privacy", without), now = await atIso(T1, "/privacy", withPF);
+  eq(notice.exec(now.text)[1], '개인정보 처리방침이 2026년 12월 25일에 바뀌어요. <a href="/privacy?next=1">바뀌는 처리방침 미리 보기</a>');
+  eq(nonceFree(now).replace("2026년 12월 25일에 바뀌어요", "2027년 1월 1일에 바뀌어요"), nonceFree(old), "before PRIVACY_FROM: otherwise the page of now");
+  ok(KEEP_BOX.test(now.text) && PRE_BOX.test(now.text) && !MEMBER_BOX.test(now.text) && now.text.includes("시행일: 2026년 11월 13일"), "the boxes of now, the policy of 2026-11-13");
+  const nx = await atIso(T1, "/privacy?next=1", withPF);
+  eq(notice.exec(nx.text)[1], '이 처리방침은 2026년 12월 25일부터 시행해요. 그때까지는 지금의 개인정보 처리방침이 적용돼요. <a href="/privacy">지금의 처리방침 보기</a>');
+  eq(nx.text.split("시행일: 2026년 12월 25일").length - 1, 2, "?next=1: dated from PRIVACY_FROM");
+  eq(MEMBER_BOX.exec(nx.text)?.[1], memberParas("2027년 1월 1일"), "?next=1: with the member box it will have");
+  // accounts are as before PRIVACY_FROM, and stay so after it
+  eq((await atIso(T2, "/account/features", withPF)).status, 404, "PRIVACY_FROM does not start accounts v2");
+  eq((await at(T2, () => call(N, "/keys/resend", { body: { email: "buyer@example.com" } }, withPF))()).status, 404, "nor POST /keys/resend");
+}
+{
+  // from PRIVACY_FROM until accounts v2 start: the new policy, dated 2026-12-25, with the member box; no notice, no boxes of now
+  for (const iso of ["2026-12-25T00:00:00+09:00", T2, "2026-12-31T23:59:59+09:00"]) {
+    const r = await atIso(iso, "/privacy", withPF);
+    eq(r.status, 200);
+    ok(!notice.test(r.text) && !r.text.includes(NOTICE_CSS), iso + ": no notice, no ?next=1 box");
+    ok(!r.text.includes("?next=1") && !KEEP_BOX.test(r.text) && !r.text.includes('id="preorder') && !r.text.includes("2026년 11월 13일"), iso + ": nothing of the policy of 2026-11-13");
+    eq(r.text.split("시행일: 2026년 12월 25일").length - 1, 2, iso + ": 시행일 2026-12-25 (the dashboard's 2026-11-13 is before it)");
+    eq(MEMBER_BOX.exec(r.text)?.[1], memberParas("2027년 1월 1일"), iso + ": the member box");
+    ok(r.text.includes(PRIVACY_MEMBERS_CSS) && r.text.indexOf('id="members-note"') > r.text.indexOf("시행일: 2026년 12월 25일"), iso + ": under the date");
+    const filled = PRIVACY_HTML.ko.replace(/\{\{OWNER_NAME\}\}/g, config.rep).replace(/\{\{OWNER_EMAIL\}\}/g, config.email)
+      .replace(/\{\{SUPABASE_REGION\}\}/g, config.dbRegion).replace(/\{\{EFFECTIVE_DATE\}\}/g, "2026년 12월 25일").replace(/__NONCE__/g, "N");
+    eq(noMembers({ text: nonceFree(r) }), filled, iso + ": otherwise privacy_page.js");
+    eq(nonceFree(await atIso(iso, "/privacy?next=1", withPF)), nonceFree(r), iso + ": ?next=1 is the same page");
+    ok(!/<script|\bsrc=|\son\w+=/i.test(r.text), iso + ": no script, nothing loaded");
+  }
+  for (const w of ["메일 주소로 가입하기와 계정에 메일 주소 더하기", "2027년 1월 1일부터 시작해요", "Resend로 메일을 보내지 않아요", "아이디로만 해요",
+                   "로그인 세션(해시값, 세션 번호, 만든 시각, 만료 시각)만 Supabase에 저장해요", "8자에서 72자", "아이디와 복구 코드로 다시 정해요"])
+    ok(PRIVACY_MEMBERS("2027년 1월 1일").join(" ").includes(w), "the member box says: " + w);
+  const saved = (await adm(N, "/support/config")).config;
+  await adm(N, "/support/config", { ...saved, privacy: { ...saved.privacy, effectiveDate: "2026-12-29" } });
+  eq((await atIso(T2, "/privacy", withPF)).text.split("시행일: 2026년 12월 29일").length - 1, 2, "a later 시행일 from the dashboard counts");
+  ok((await atIso(T1, "/privacy?next=1", withPF)).text.includes("시행일: 2026년 12월 25일"), "before PRIVACY_FROM it does not move the announced day");
+  await adm(N, "/support/config", { ...saved, privacy: { ...saved.privacy, effectiveDate: "" } });
+  eq((await atIso(T2, "/privacy", withPF)).text.split("시행일: 2026년 12월 25일").length - 1, 2, "no 시행일 in the dashboard: PRIVACY_FROM's day");
+  await adm(N, "/support/config", { ...saved, privacy: { ...saved.privacy, effectiveDate: config.effectiveDate } });
+}
+{
+  // from accounts v2 start: the page of today's logic, the new policy alone, dated from PRIVACY_FROM
+  const old = await atIso(T3, "/privacy", without), now = await atIso(T3, "/privacy", withPF);
+  ok(!MEMBER_BOX.test(now.text) && !now.text.includes(PRIVACY_MEMBERS_CSS) && !notice.test(now.text), "after the start: no member box, no notice");
+  eq(nonceFree(now).replaceAll("시행일: 2026년 12월 25일", "시행일: 2027년 1월 1일"), nonceFree(old), "after the start: as without PRIVACY_FROM, but for the day");
+  eq((await atIso(T3, "/account/features", withPF)).status, 200, "accounts v2 at their own start");
+}
+// a missing, broken or later PRIVACY_FROM: exactly as without it, before, between and after
+for (const v of ["", "2026-12-25", "2026-12-25T00:00:00", PF + " ", "2026-02-30T00:00:00+09:00", "2027-02-01T00:00:00+09:00"])
+  for (const iso of [T1, T2, T3])
+    for (const q of ["", "?next=1"]) {
+      const env = { ...without, PRIVACY_FROM: v };
+      eq(nonceFree(await atIso(iso, "/privacy" + q, env)), nonceFree(await atIso(iso, "/privacy" + q, without)), "PRIVACY_FROM " + JSON.stringify(v) + " at " + iso + q + ": as without it");
+    }
+{
+  // without a valid ACCOUNTS_V2_FROM accounts never start: the box says they have not started
+  const env = { ...N.env, PRIVACY_FROM: PF };
+  delete env.ACCOUNTS_V2_FROM;
+  const r = await atIso(T3, "/privacy", env);
+  eq(MEMBER_BOX.exec(r.text)?.[1], memberParas(""), "no accounts v2 start: the member box without a day");
+  ok(PRIVACY_MEMBERS("")[0].includes("아직 시작하지 않았어요") && r.text.includes("시행일: 2026년 12월 25일"));
+}
 
 console.log("accounts gate tests passed (" + checks + " checks)");

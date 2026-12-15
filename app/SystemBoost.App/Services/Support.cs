@@ -70,10 +70,12 @@ public sealed record SupportEntry(string Id, string Token, string Subject, strin
 /// The app details a ticket may carry, only when the user ticks the box. Empty Gpu = not sent.
 public sealed record SupportDiag(string App, string Os, string Gpu);
 
+/// RefundAccount = where a bank-transfer purchase is refunded (refund requests only, all three fields filled).
 /// Key = the registered key itself, for a refund request only: sent so the server can check it, never kept here.
 /// KeyId = its ID, sent instead only when the server could not check the key.
 public sealed record SupportDraft(string Cat, string Subject, string Text, string? Contact = null, SupportDiag? Diag = null,
-                                  string? Order = null, string? Key = null, string? KeyId = null, string? RefundReason = null);
+                                  string? Order = null, string? Key = null, string? KeyId = null, string? RefundReason = null,
+                                  RefundAccount? RefundAccount = null);
 
 public static class Support
 {
@@ -359,6 +361,7 @@ public static class Support
             "keyId" or "key" or "bad key" => "키 식별 번호가 맞지 않아요",
             "consent" => "보관에 동의해야 보낼 수 있어요",
             "refund" or "reason" => "환불 사유를 골라 주세요",
+            "refundAccount" or "refund account" or "account" => "환불 받을 계좌를 확인해 주세요. 은행과 예금주는 20자까지, 계좌번호는 숫자와 -로 6~30자예요",
             "messages" or "full" => $"한 문의에는 글을 {MaxMessages}개까지 쓸 수 있어요. 새 문의를 남겨 주세요",
             _ => "보낼 수 없는 내용이 있어요. 내용을 확인해 주세요",
         },
@@ -474,6 +477,9 @@ public static class Support
             body["diag"] = sent;
         }
         if (d.Cat == "refund") body["refund"] = new Dictionary<string, string> { ["reason"] = d.RefundReason! };
+        // only for a bank-transfer purchase: the server keeps it for such an order alone and deletes it after the refund
+        if (d.Cat == "refund" && d.RefundAccount is { } acc)
+            body["refundAccount"] = new Dictionary<string, string> { ["bank"] = acc.Bank, ["number"] = acc.Number, ["holder"] = acc.Holder };
 
         var a = await Call(HttpMethod.Post, "/support/ticket", body, account: true);
         if (a.Status == 400 && Str(a.Body, "error") == "bad key" && body.Remove("key") && !string.IsNullOrEmpty(d.KeyId))

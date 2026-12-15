@@ -19,6 +19,7 @@
     <Compile Include="..\SystemBoost.App\Services\Lang.cs" Link="App\Lang.cs" />
     <Compile Include="..\SystemBoost.App\Services\PayStatus.cs" Link="App\PayStatus.cs" />
     <Compile Include="..\SystemBoost.App\Services\SalesState.cs" Link="App\SalesState.cs" />
+    <Compile Include="..\SystemBoost.App\Services\BankTransfer.cs" Link="App\BankTransfer.cs" />
     <Compile Include="..\SystemBoost.App\Services\KeyStopped.cs" Link="App\KeyStopped.cs" />
     <Compile Include="..\SystemBoost.App\Services\WebLink.cs" Link="App\WebLink.cs" />
     <Compile Include="..\SystemBoost.App\Services\LicenseKey.cs" Link="App\LicenseKey.cs" />

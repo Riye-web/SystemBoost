@@ -40,10 +40,16 @@ SALES_MODE = "off"
 #   PAY_PROVIDER = "toss" | "portone" picks one when both are set up
 PUBLIC_URL = "https://systemboost-license.euning97.workers.dev"
 # Accounts v2 (email accounts, 2-step login, devices, linked keys, consents, the security log, recovery requests,
-# POST /keys/resend) and the privacy policy for them start at this instant (licence agreement Article 8, 30 days' notice).
-# Before it the Worker does for accounts what the server of 2026-11-13 did and /privacy shows the policy of then with the
-# new one as a preview (src/accounts_gate.js). Missing or not a valid instant: not yet.
+# POST /keys/resend) start at this instant (licence agreement Article 8, 30 days' notice). Before it the Worker does for
+# accounts what the server of 2026-11-13 did (src/accounts_gate.js). Missing or not a valid instant: not yet.
 ACCOUNTS_V2_FROM = "2027-01-01T00:00:00+09:00"
+# The new privacy policy (privacy/privacy.ko.md) is in force from this instant, and /privacy shows its day as 시행일
+# (or the dashboard's 시행일 when that is later). Before it /privacy shows the policy of 2026-11-13 with a notice of the
+# change. From it until ACCOUNTS_V2_FROM the new policy carries a box saying which member features start only then and
+# what the server keeps for members before. The day shown must be the day the policy really took effect: if this server
+# is deployed after this instant, set it to the deploy day before deploying. Never after ACCOUNTS_V2_FROM (a later value
+# counts as ACCOUNTS_V2_FROM). Missing or not a valid instant: ACCOUNTS_V2_FROM, as before.
+PRIVACY_FROM = "2026-12-25T00:00:00+09:00"
 # Remote feature switches (src/flags.js): the PUBLIC key that checks uploaded switch files (ECDSA P-256, SPKI base64),
 # the same value as FlagsKey.PublicKeySpki in the app. tools/signing/owner_keys.mjs fills it in. Empty: uploads are refused.
 FLAGS_PUBLIC_KEY = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEITDCFrz4z98PD+ZwEyJ8L7GZ/Qbxd/uIFI4+1/pmQ+YwtSyrlcb/jWQh/ERZ18ap9UOofsN1jRDLevn+b192gw=="

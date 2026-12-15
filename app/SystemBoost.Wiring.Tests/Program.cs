@@ -1,7 +1,8 @@
 // The rules have tests of their own (GameCompat.Tests, Update.Tests, Account.Tests). These check that the real app
 // classes ask them: FrameGenEngine.Start and SetMode ask protection mode and the remote switches, the boosts leave an
 // anti-cheat alone also when the list does not name it, and License believes
-// no key the shop did not sign and gives up a key the server calls revoked.
+// no key the shop did not sign and gives up a key the server calls revoked, and logging out of the account takes the key
+// off this PC and keeps a way back to it.
 // FrameGenEngine starts a real process. Here that is a copy of this program (StandIn) at the engine's path, which
 // writes down how it was started and what it was told, and captures and draws nothing. No window is shown, no game is
 // needed, no request leaves the PC (the licence server is answered by a stub).
@@ -125,6 +126,7 @@ internal static class Tests
         Plans();
         Boosts();
         Licence();
+        Logout();
 
         Console.WriteLine($"{_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;
@@ -762,6 +764,165 @@ internal static class Tests
             Check(License.Tier == PlanTier.Free && !File.Exists(file), "it was registered");
         });
         File.Delete(file);
+    }
+
+    // ---------------------------------------------------------------- logging out takes the key off this PC
+    private static void Logout()
+    {
+        var licence = new Server();
+        var account = new Server();
+        typeof(HttpMessageInvoker).GetField("_handler", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(typeof(License).GetField("Http", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!, licence);
+        typeof(HttpMessageInvoker).GetField("_handler", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(typeof(Account).GetField("Http", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!, account);
+        var file = Path.Combine(Platform.DataDir, "license.key");
+        var stoppedFile = Path.Combine(Platform.DataDir, "stopped-keys.txt");
+        var releasedFile = Path.Combine(Platform.DataDir, "released-key.json");
+        var sessionType = typeof(Account).Assembly.GetType("SystemBoost.App.Services.AccountSession")!;
+        void SignIn(string id) =>
+            typeof(Account).GetField("_saved", BindingFlags.NonPublic | BindingFlags.Static)!.SetValue(null, Activator.CreateInstance(sessionType, id, "token-" + id));
+        HttpResponseMessage Reply(HttpStatusCode code, string json) => new(code) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+        string Id(string key) => (string)typeof(License).GetMethod("IdOf", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, new object[] { key })!;
+        // the key License holds, as from license.key: written there and read as `plan` (the shop's signature is not made here)
+        string PutKey(string plan)
+        {
+            var key = ForeignKey(plan);
+            File.WriteAllText(file, key);
+            Key(plan);
+            return key;
+        }
+        object? Released()
+        {
+            var p = typeof(License).GetProperty("Released") ?? throw new Exception("License keeps no record of the key a logout took off");
+            return p.GetValue(null);
+        }
+        T Of<T>(object o, string name) => (T)o.GetType().GetProperty(name)!.GetValue(o)!;
+        void Taken(string what)
+        {
+            Dispatcher.UIThread.RunJobs();
+            Check(!File.Exists(file), what + ": the key is still on this PC");
+            Check(License.Tier == PlanTier.Free && !License.Allowed(PremiumFeature.UltraMultiplier), what + ": the plan is " + License.Tier);
+            Check(!Account.SignedIn, what + ": still signed in");
+        }
+        void Fresh()
+        {
+            File.Delete(file); File.Delete(releasedFile); File.Delete(stoppedFile);
+            lock (account.Asked) account.Asked.Clear();
+            lock (licence.Asked) licence.Asked.Clear();
+            typeof(Account).GetField("_keysSeen", BindingFlags.NonPublic | BindingFlags.Static)?.SetValue(null, null);
+        }
+        Task Restore() => (Task)(typeof(Account).GetMethod("RestoreKeyAsync", BindingFlags.NonPublic | BindingFlags.Static)
+                                 ?? throw new Exception("logging in puts back no key")).Invoke(null, null)!;
+        try
+        {
+            Test("logout: the logout buttons say first that the key on this PC comes off, and only with a key that runs", () =>
+            {
+                Fresh(); SignIn("acc1");
+                var note = typeof(Account).GetMethod("LogOutKeyNote") ?? throw new Exception("the logout buttons say nothing about the key");
+                PutKey("ultra");
+                Check(note.Invoke(null, null) is string t && t.StartsWith("로그아웃하면 이 PC의 키도 해제돼요."), "with a key: " + note.Invoke(null, null));
+                File.Delete(file); Key(null);
+                Check(note.Invoke(null, null) == null, "without a key something was said");
+            });
+            Test("logout: 로그아웃 and 이 기기 로그아웃 take the key off this PC and drop the plan to Free", () =>
+            {
+                Fresh(); SignIn("acc1"); PutKey("ultra");
+                account.Answer = _ => Reply(HttpStatusCode.OK, "{}");
+                using var vm = new SystemBoost.App.ViewModels.FrameGenViewModel();
+                Dispatcher.UIThread.RunJobs();
+                vm.Mode = "x8"; vm.MaxMul = 8;
+                Check(vm.Mode == "x8", "Ultra may choose x8");
+                Account.LogOutAsync().Wait();
+                Taken("logged out");
+                Check(vm.Mode == "x2" && vm.MaxMul == 2, $"frame generation stayed at {vm.Mode} / {vm.MaxMul}");
+                Check(account.Asked.Contains("/account/logout"), "the session was not ended on the server");
+            });
+            Test("logout: 모든 기기 로그아웃 takes the key off this PC", () =>
+            {
+                Fresh(); SignIn("acc1"); PutKey("premium");
+                account.Answer = _ => Reply(HttpStatusCode.OK, "{\"ended\":3}");
+                Check(Account.LogOutAllAsync().Result == null, "logout_all failed");
+                Taken("every device logged out");
+            });
+            Test("logout: a session the server ended (logged out from another PC) takes the key off when this PC hears of it", () =>
+            {
+                Fresh(); SignIn("acc1"); PutKey("premium");
+                account.Answer = _ => Reply(HttpStatusCode.Unauthorized, "{\"error\":\"session\"}");
+                Account.ProfileAsync().Wait();
+                Taken("session ended by the server");
+                Check(Released() is { } r && Of<string>(r, "Key").Length > 0, "the key is not kept: the account's list was never read");
+            });
+            Test("logout: offline the key comes off here all the same; nothing about the key needs the server", () =>
+            {
+                Fresh(); SignIn("acc1"); var key = PutKey("premium");
+                account.Answer = _ => throw new HttpRequestException("offline");
+                licence.Answer = _ => throw new HttpRequestException("offline");
+                Account.LogOutAsync().Wait();
+                Taken("logged out offline");
+                Check(licence.Asked.Count == 0, "the licence server was asked: " + string.Join(" / ", licence.Asked));
+                Check(account.Asked.All(a => a == "/account/logout"), "asked: " + string.Join(" / ", account.Asked));
+                Check(Released() is { } r && Of<string>(r, "Key") == key, "the key was lost offline");
+            });
+            Test("logout: a key typed in by hand (not on the account's list) is kept here, and logging in again to that account tries it again", () =>
+            {
+                Fresh(); SignIn("acc1"); var key = PutKey("ultra");
+                account.Answer = r => r.RequestUri!.AbsolutePath == "/account/keys" ? Reply(HttpStatusCode.OK, "{\"keys\":[]}") : Reply(HttpStatusCode.OK, "{}");
+                Account.KeysAsync().Wait();
+                Account.LogOutAsync().Wait();
+                Taken("logged out");
+                var r = Released() ?? throw new Exception("nothing kept");
+                Check(Of<string>(r, "Key") == key && Of<string>(r, "Account") == "acc1" && Of<string>(r, "Id") == Id(key), "kept: " + r);
+                // another account logging in here gets nothing of it
+                SignIn("acc2"); Restore().Wait();
+                Check(Released() != null && !File.Exists(file), "another account's login touched the kept key");
+                // the same account: the key goes through Activate again (a key made here is not the shop's, so it stays kept)
+                SignIn("acc1"); Restore().Wait();
+                Check(Released() is { } still && Of<string>(still, "Key") == key, "a key that did not go back on was lost");
+                var again = typeof(License).GetMethod("RestoreReleased") ?? throw new Exception("no way to register the kept key again");
+                Check(again.Invoke(null, new object[] { key }) is string e && e.Length > 0 && e == License.Activate(key), "it was not offered to Activate: " + again.Invoke(null, new object[] { key }));
+                Check(again.Invoke(null, new object[] { ForeignKey("biz") }) is string other && other.Length > 0, "another key went in as the kept one");
+            });
+            Test("logout: a key on the account's list is not kept here (only its id), and logging in again fetches it from the list", () =>
+            {
+                Fresh(); SignIn("acc1"); var key = PutKey("ultra");
+                var listed = $"{{\"keys\":[{{\"id\":\"{Id(key)}\",\"plan\":\"ultra\",\"key\":\"{key}\"}}]}}";
+                account.Answer = r => r.RequestUri!.AbsolutePath == "/account/keys" ? Reply(HttpStatusCode.OK, listed) : Reply(HttpStatusCode.OK, "{}");
+                Account.KeysAsync().Wait();
+                Account.LogOutAsync().Wait();
+                Taken("logged out");
+                var r = Released() ?? throw new Exception("nothing remembered");
+                Check(Of<string>(r, "Key") == "" && Of<string>(r, "Id") == Id(key), "the text of a linked key was kept: " + r);
+                lock (account.Asked) account.Asked.Clear();
+                SignIn("acc1"); Restore().Wait();
+                Check(account.Asked.Contains("/account/keys"), "the account's list was not asked");
+            });
+            Test("logout: the stopped list is left as it is, and a stopped key is not kept", () =>
+            {
+                Fresh(); SignIn("acc1");
+                File.WriteAllText(stoppedFile, "0123456789abcdef\n");
+                var before = File.ReadAllText(stoppedFile);
+                var key = PutKey("premium");
+                account.Answer = _ => Reply(HttpStatusCode.OK, "{}");
+                Account.LogOutAsync().Wait();
+                Taken("logged out");
+                Check(File.ReadAllText(stoppedFile) == before, "stopped-keys.txt changed");
+                var known = typeof(License).GetMethod("KnownStopped", BindingFlags.NonPublic | BindingFlags.Static)!;
+                Check(!(bool)known.Invoke(null, new object[] { key })!, "the released key counts as stopped");
+                // a key the server stopped: off, and nothing kept to put back
+                Fresh(); SignIn("acc1"); key = PutKey("premium");
+                File.WriteAllLines(stoppedFile, new[] { Id(key) });
+                before = File.ReadAllText(stoppedFile);
+                Account.LogOutAsync().Wait();
+                Check(!File.Exists(file) && Released() == null, "a stopped key was kept");
+                Check(File.ReadAllText(stoppedFile) == before, "stopped-keys.txt changed");
+            });
+        }
+        finally
+        {
+            Fresh();
+            typeof(Account).GetField("_saved", BindingFlags.NonPublic | BindingFlags.Static)!.SetValue(null, null);
+            Key(null);
+        }
     }
 
     [DllImport("user32", CharSet = CharSet.Unicode, SetLastError = true)]

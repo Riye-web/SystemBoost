@@ -3,6 +3,7 @@
 // state this version knows, as an older server gives (Unsaid): nothing is open, and the page says which of the two it is.
 // The app orders through /order, so a plan also has to be in the old "methods" field, which names what /order takes:
 //   manual  a payment link the seller checks by hand       card  the card subscription opened by the server's checkout
+//   bank    계좌이체 to the seller's account, the member logged in (single plans only; the state code counts it as manual)
 // A plan that only a payment company sells (src/pay/ on the server) is therefore not offered here yet, and the site's
 // price page (sale.js) follows the same rule: it never opens a button for something the app cannot sell.
 // No Avalonia here: SystemBoost.Account.Tests compiles this file as it is.
@@ -26,12 +27,15 @@ public sealed record SalesState(string Code, string Note, IReadOnlySet<string> M
     public static readonly SalesState Unsaid = Unknown with { Answered = true };
     public bool Answered { get; private init; }
 
+    /// Plans open for 계좌이체 (BankTransfer.cs): empty from a server that does not offer it.
+    public IReadOnlySet<string> Bank { get; private init; } = new HashSet<string>();
+
     public bool Known => Code.Length > 0;
     public string Label => !Known ? "판매 상태를 확인하지 못했어요" : !Selling ? Labels[Code]
                         : !AnyOpen ? "지금은 앱에서 살 수 없어요" : Labels[Card.Count > 0 ? "subscription" : "manual"];   // what the app can sell now
     private bool Selling => Code is "manual" or "card" or "subscription";
-    public bool AnyOpen => Manual.Count > 0 || Card.Count > 0;
-    public IReadOnlySet<string> For(string method) => method == "card" ? Card : Manual;
+    public bool AnyOpen => Manual.Count > 0 || Card.Count > 0 || Bank.Count > 0;
+    public IReadOnlySet<string> For(string method) => method switch { "card" => Card, "bank" => Bank, _ => Manual };
 
     /// The buy button of a plan that is not open.
     public string ClosedButton(string plan) => !Known ? "판매 상태 확인 못 함" : (Code is "paused" or "maintenance" ? Code : PlanCodes.TryGetValue(plan, out var c) ? c : "") switch
@@ -51,9 +55,10 @@ public sealed record SalesState(string Code, string Note, IReadOnlySet<string> M
             return Unsaid;
         var manual = new HashSet<string>();
         var card = new HashSet<string>();
+        var bank = new HashSet<string>();
         var codes = new Dictionary<string, string>();
         bool selling = code is "manual" or "card" or "subscription";
-        HashSet<string> orderManual = Ordered(root, "manual"), orderCard = Ordered(root, "card");
+        HashSet<string> orderManual = Ordered(root, "manual"), orderCard = Ordered(root, "card"), orderBank = Ordered(root, "bank");
         foreach (var p in products.EnumerateObject())
         {
             if (p.Value.ValueKind != JsonValueKind.Object) continue;
@@ -62,9 +67,10 @@ public sealed record SalesState(string Code, string Note, IReadOnlySet<string> M
             var methods = Strings(p.Value, "methods");
             if (methods.Contains("manual") && orderManual.Contains(p.Name)) manual.Add(p.Name);
             if (methods.Contains("subscription") && orderCard.Contains(p.Name)) card.Add(p.Name);
+            if (methods.Contains("bank") && orderBank.Contains(p.Name)) bank.Add(p.Name);
         }
         var note = (Text(s, "note") ?? "").Trim();
-        return new SalesState(code, note.Length > 200 ? note[..200] : note, manual, card, codes);
+        return new SalesState(code, note.Length > 200 ? note[..200] : note, manual, card, codes) { Bank = bank };
     }
 
     private static HashSet<string> Ordered(JsonElement root, string method) =>
