@@ -6,13 +6,19 @@
 // the refresh rate, a vblank or any display time, never looks for "the frame that fits
 // a time", and drops nothing: every submitted frame leaves the queue, in order.
 //
-//  - interval: median of the last source intervals; after a sustained change the
-//    window restarts on the new ones.
-//  - first due time of a batch = max(ready, last due + step). `ready` is the moment the
-//    GPU reported the batch's first frame finished, measured, not predicted.
-//  - catching up: when the queue runs behind (last due + step later than ready) the step
-//    shrinks in proportion to how far, until it has caught up. Nothing is added to or
-//    subtracted from a timestamp as a delay.
+//  - interval: mean of the last source intervals, without the ones far from the rest
+//    (a pause, a hitch); after a sustained change the window restarts on the new ones.
+//    A captured window's frames arrive on the desktop's refresh ticks, so a steady 60 fps
+//    game on a 144 Hz desktop arrives 13.9 and 20.8 ms apart: the median of those is one
+//    of the two ticks, the mean is the game's 16.7 ms.
+//  - even timeline: each batch's first frame is due one interval after the previous
+//    batch's. `ready` (the moment the GPU reported the batch's first frame finished,
+//    measured, not predicted) moves that timeline: a batch ready later than its place
+//    moves it there at once (nothing is shown before it is ready), one ready earlier
+//    moves it back a small share per batch, so arrival jitter is spread over many frames
+//    instead of landing on one frame's spacing. Far off (a pause, a burst) the timeline
+//    restarts at `ready`.
+//    Nothing is added to or subtracted from a timestamp as a delay.
 #pragma once
 #include <algorithm>
 #include <cstdint>
@@ -33,8 +39,11 @@ struct OutputEntry {
 };
 
 struct SchedulerConfig {
-    int historySize = 7;       // intervals in the median window
-    double catchUp = 0.5;      // share of the lag (in source intervals) taken off the step
+    int historySize = 16;      // intervals in the window
+    double lateGain = 1.0;     // share of a late batch's offset taken into the timeline at once
+    double earlyGain = 0.04;   // share of an early batch's offset taken per batch
+    double restart = 2.0;      // a batch this many intervals off its place restarts the timeline
+    double maxAhead = 0.5;     // the timeline stays at most this many intervals after `ready`
     double minStepFactor = 0.4;
 };
 
@@ -48,24 +57,32 @@ public:
         lastArrival_ = arrival;
     }
 
-    // Measured source interval (median window), 0 while unknown.
+    // Measured source interval (mean of the window without outliers), 0 while unknown.
     double SourceInterval() const {
         if (hist_.empty()) return 0;
-        std::vector<double> v(hist_.begin(), hist_.end());
-        std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
-        return v[v.size() / 2];
+        const double med = Median();
+        double sum = 0;
+        int n = 0;
+        for (double v : hist_)
+            if (v > med / 2.5 && v < med * 2.5) { sum += v; ++n; }
+        return n > 0 ? sum / n : med;
     }
 
     // The frames of one source frame are finished on the GPU, in order, the real one last.
     void Submit(std::vector<OutputEntry> batch, double ready) {
         if (batch.empty()) return;
         const double I = SourceInterval();
-        double step = I / double(batch.size());
-        if (lastDue_ >= 0 && I > 0) {
-            const double lag = lastDue_ + step - ready;
-            if (lag > 0) step *= std::clamp(1.0 - cfg_.catchUp * lag / I, cfg_.minStepFactor, 1.0);
+        const double step = I / double(batch.size());
+        double base = ready;
+        if (base_ >= 0 && I > 0) {
+            const double place = base_ + I;
+            const double off = ready - place;
+            if (std::abs(off) > cfg_.restart * I) base = ready;
+            else base = place + (off > 0 ? cfg_.lateGain : cfg_.earlyGain) * off;
+            base = std::min(base, ready + cfg_.maxAhead * I);
         }
-        double t = lastDue_ >= 0 ? std::max(ready, lastDue_ + step) : ready;
+        base_ = base;
+        double t = lastDue_ >= 0 ? std::max(base, lastDue_ + cfg_.minStepFactor * step) : base;
         for (auto& e : batch) {
             e.due = t;
             q_.push_back(e);
@@ -93,21 +110,26 @@ public:
         return e;
     }
 
-    void Clear() { q_.clear(); hist_.clear(); lastArrival_ = -1; lastDue_ = -1; }
+    void Clear() { q_.clear(); hist_.clear(); lastArrival_ = -1; lastDue_ = -1; base_ = -1; }
     uint64_t Submitted() const { return submitted_; }
     uint64_t Shown() const { return shown_; }
 
 private:
+    double Median() const {
+        std::vector<double> v(hist_.begin(), hist_.end());
+        std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
+        return v[v.size() / 2];
+    }
     void PushInterval(double v) {
         hist_.push_back(v);
         while (int(hist_.size()) > cfg_.historySize) hist_.pop_front();
-        if (hist_.size() >= 4) {   // the last 3 all far from the median, same side: restart on them
-            const double med = SourceInterval();
+        if (hist_.size() >= 4) {   // the last 3 all far from the mean, same side: restart on them
+            const double mean = SourceInterval();
             const size_t n = hist_.size();
             int hi = 0, lo = 0;
             for (size_t i = n - 3; i < n; ++i) {
-                if (hist_[i] > med * 1.3) ++hi;
-                if (hist_[i] < med / 1.3) ++lo;
+                if (hist_[i] > mean * 1.3) ++hi;
+                if (hist_[i] < mean / 1.3) ++lo;
             }
             if (hi == 3 || lo == 3) hist_.erase(hist_.begin(), hist_.end() - 3);
         }
@@ -116,7 +138,7 @@ private:
     SchedulerConfig cfg_;
     std::deque<OutputEntry> q_;
     std::deque<double> hist_;
-    double lastArrival_ = -1, lastDue_ = -1;
+    double lastArrival_ = -1, lastDue_ = -1, base_ = -1;
     uint64_t submitted_ = 0, shown_ = 0;
 };
 

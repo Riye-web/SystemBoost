@@ -52,7 +52,7 @@ public sealed class DashboardPage : UserControl
         prot.Children.Add(Ui.Text("게임 호환성 보호", "h2"));
         var summary = Services.GameCompat.CompatOverview.Of(Services.GameCompat.GameCompatGuard.Db);
         prot.Children.Add(Ui.Text(summary.Line(), "label", wrap: true));
-        prot.Children.Add(Ui.Text("프레임 생성과 업스케일을 켜기 전과 켜진 동안 게임과 안티치트를 확인해요. 보호 모드는 설정으로 끌 수 없고, 막힌 게임은 사용자가 그 게임 하나에 직접 동의했을 때만 켤 수 있어요(게임사가 공식적으로 제한한 게임은 제외). " +
+        prot.Children.Add(Ui.Text("프레임 생성과 업스케일을 켜기 전과 켜진 동안 게임과 안티치트를 확인해요. 보호 모드는 설정으로 끌 수 없고, 막힌 게임은 사용자가 그 게임 하나에 직접 동의했을 때만 켤 수 있어요(게임사가 공식적으로 제한한 게임은 별도 동의가 필요해요). " +
                                   "목록에 없는 게임이라도 안티치트가 없다는 뜻은 아니에요.", "muted", wrap: true));
         prot.Children.Add(QuickButton("호환성 검사 열기", "compat", go, "ghost"));
         Put(prot, 2);

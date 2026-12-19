@@ -221,6 +221,19 @@ static double Spread(const std::vector<double>& g) {
     return std::sqrt(v / double(g.size()));
 }
 
+// A captured window's frames: the game renders every 1/fps s, the capture hands each frame over
+// at the desktop's next refresh tick.
+static std::vector<double> TickArrivals(double fps, double hz, int n) {
+    std::vector<double> t;
+    for (int i = 0; i < n; ++i) t.push_back(std::ceil((1.0 + 0.0021 + i / fps) * hz) / hz);
+    return t;
+}
+static std::vector<double> Gaps(const std::vector<double>& times) {
+    std::vector<double> g;
+    for (size_t i = 1; i < times.size(); ++i) g.push_back(times[i] - times[i - 1]);
+    return g;
+}
+
 static void Spacing() {
     Case("even output for a steady source", [] {
         for (int M : {2, 3, 4}) {
@@ -248,7 +261,7 @@ static void Spacing() {
         for (double x : Join({Steady(60, 60), {0.004, 0.004, 0.004, 0.004}, Steady(60, 60)})) arrival += x;
         CHECK(s.shown.back().at - arrival < 0.013);
     });
-    Case("interval is a median", [] {
+    Case("interval leaves out a pause", [] {
         OutputScheduler q;
         double t = 1;
         for (int i = 0; i < 20; ++i) { q.OnArrival(t); t += i == 15 ? 0.2 : 0.01; }
@@ -256,6 +269,24 @@ static void Spacing() {
         q.Clear();
         NEAR(q.SourceInterval(), 0, 0);
         CHECK(!q.Next(1e9));
+    });
+    Case("interval of frames that arrive on refresh ticks is the game's", [] {
+        for (double fps : {60.0, 45.0, 40.0}) {
+            OutputScheduler q;
+            for (const double t : TickArrivals(fps, 144, 120)) q.OnArrival(t);
+            NEAR(q.SourceInterval(), 1 / fps, 0.0015);
+        }
+    });
+    Case("frames that arrive on refresh ticks come out evenly", [] {
+        for (int M : {2, 3}) {
+            Sim s;
+            s.Run(M, Gaps(TickArrivals(60, 144, 400)), [](int n) { return 1 + 1.5 * Wobble(n); }, 0.0001);
+            const auto g = Gaps(s, 100);
+            CHECK(Spread(g) < 0.8);
+            double m = 0;
+            for (double x : g) m += x;
+            NEAR(m / double(g.size()), 1000.0 / 60 / M, 0.2);
+        }
     });
 }
 

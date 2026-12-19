@@ -1,8 +1,9 @@
 // Variant C, step 1: patch inverse search (after Kroeger et al., ECCV 2016, "Fast
 // Optical Flow using Dense Inverse Search"). One thread per patch (size blockSize,
 // stride `stride`). Initial vector: best of parent flow x2, the block field (when
-// bound), previous pair's flow and zero (mean-normalized SSD). Then inverse-compositional
-// Gauss-Newton (Baker & Matthews, IJCV 2004) on the translation.
+// bound), previous pair's flow, zero and, at the coarsest level, the winner of an integer
+// full search (sb2_flow_coarse) that both directions agree on; the best by mean-normalized
+// SSD. Then inverse-compositional Gauss-Newton (Baker & Matthews, IJCV 2004) on the translation.
 // Output: xy = flow (level px), z = mean abs residual, w = 1.
 #include "sb2_common.hlsli"
 
@@ -11,6 +12,8 @@ Texture2D<float>  DstL     : register(t1);
 Texture2D<float4> ParentF  : register(t2);   // dense flow of the coarser level
 Texture2D<float4> Temporal : register(t3);   // dense finest flow of the previous pair
 Texture2D<float4> Blocks   : register(t4);   // block field of the same direction (finest level px)
+Texture2D<float4> Coarse   : register(t5);   // coarsest level: full-search winner per patch (sb2_flow_coarse)
+Texture2D<float4> CoarseO  : register(t6);   // the same for the other direction
 RWTexture2D<float4> OutPatch : register(u0);
 
 float2 Origin(uint2 cell)
@@ -57,8 +60,16 @@ void main(uint3 id : SV_DispatchThreadID)
     float tm = PatchMean(o);
 
     // initial candidates
-    float2 cand[4];
+    float2 cand[5];
     int nc = 0;
+    if ((flags & F_COARSE) != 0)
+    {
+        // the full-search winner counts where the other direction's winner, at the patch it
+        // points to, points back (on a cut some candidate always fits a little, but not both ways)
+        float2 v = Coarse.Load(int3(cell, 0)).xy;
+        int2 back = clamp(int2(round((center + v - 0.5 * float(ps)) / float(stride))), int2(0, 0), int2(gridSize) - 1);
+        if (length(v + CoarseO.Load(int3(back, 0)).xy) <= 1.5) cand[nc++] = v;
+    }
     if ((flags & F_PARENT) != 0)
     {
         uint pw, ph;

@@ -45,7 +45,7 @@ file(GLOB FXC_CANDIDATES "C:/Program Files (x86)/Windows Kits/10/bin/10.*/x64/fx
 list(SORT FXC_CANDIDATES ORDER DESCENDING)
 list(GET FXC_CANDIDATES 0 FXC)
 set(ENGINE_SHADERS sb2_luma sb2_down2 sb2_blk_search sb2_blk_median sb2_blk_split sb2_fb_conf sb2_fld_negate
-    sb2_flow_patch sb2_flow_densify sb2_flow_smooth sb2_fuse sb2_region sb2_region_blur
+    sb2_flow_coarse sb2_flow_patch sb2_flow_densify sb2_flow_smooth sb2_fuse sb2_region sb2_region_blur
     sb2_blend sb2_interp sb2_extrap sb2_synth
     sb2_present_vs sb2_present_ps
     sb2_blend__SB_OUT_FLOAT sb2_interp__SB_OUT_FLOAT sb2_extrap__SB_OUT_FLOAT sb2_synth__SB_OUT_FLOAT)

@@ -225,7 +225,9 @@ public static class GameCompatGuard
 
     /// The user ticked the box, waited and agreed in the dialog: the game behind the target is looked at again now and
     /// its record written. Null when it holds, else why not (nothing is written then).
-    public static string? GiveConsent(GameTarget target, EngineRequest request)
+    /// restricted: the dialog shown was the separate one for officially restricted games (ConsentText.Strong*). A game
+    /// that needs it (CompatConsent.Official) is not agreed to from the plain dialog.
+    public static string? GiveConsent(GameTarget target, EngineRequest request, bool restricted = false)
     {
         try
         {
@@ -233,7 +235,9 @@ public static class GameCompatGuard
             var d = Detect(target, db);
             var (can, why) = CompatConsent.CanAsk(request, d, db, ConsentOff);
             if (!can) return why;
-            if (CompatConsent.Record(d, AppVersionText, db.Revision, DateTime.Now) is not { } record) return "어떤 게임인지 확인하지 못해서 동의를 저장하지 않았어요.";
+            if (!restricted && CompatConsent.Official(d, db).Count > 0)
+                return "게임사나 안티치트 운영사가 이 게임에서 이런 프로그램을 공식적으로 제한하고 있어요. 공식 제한 게임용 동의를 다시 열어 주세요. 동의는 저장하지 않았어요.";
+            if (CompatConsent.Record(d, AppVersionText, db.Revision, DateTime.Now, restricted) is not { } record) return "어떤 게임인지 확인하지 못해서 동의를 저장하지 않았어요.";
             bool ok;
             lock (ConsentGate) ok = ConsentBook.Give(ConsentPath, record);
             if (!ok) return "동의를 저장하지 못했어요. 데이터 폴더에 쓸 수 없는지 확인해 주세요.";
@@ -254,10 +258,15 @@ public static class GameCompatGuard
 
     private static readonly object ConsentGate = new();
 
-    /// One feature for one target. Fails closed.
+    /// One feature for one target, the user's consent for that game counted (CompatConsent). Fails closed.
     public static CompatDecision Decide(CompatFeature feature, GameTarget target)
     {
-        try { return CompatPolicy.Decide(feature, Detect(target), Db.Revision); }
+        try
+        {
+            var db = Db;
+            var d = Detect(target, db);
+            return CompatConsent.DecideFeature(feature, d, db, ConsentOf(d), ConsentOff);
+        }
         catch (Exception) { return Failed(feature); }
     }
 
@@ -265,7 +274,8 @@ public static class GameCompatGuard
         new(f, false, false, null, $"게임과 안티치트를 확인하지 못해서 {CompatText.Korean(f)}{CompatPolicy.Eul(CompatText.Korean(f))} 켜지 않았어요. 잠시 뒤 다시 시도해 주세요.", Db.Revision);
 
     /// For the runtime watch: null = keep running, else why it stops. A run the user's consent opened keeps running
-    /// only while that consent holds (same game, same anti-cheat families, switch on, not officially restricted).
+    /// only while that consent holds (same game, same anti-cheat families, switch on, the separate consent where the list
+    /// marks it officially restricted).
     /// Fails closed.
     public static string? RuntimeStop(GameTarget target, EngineRequest request)
     {
@@ -286,7 +296,7 @@ public static class GameCompatGuard
         try
         {
             var db = Db;
-            return CompatPcWide.Block(feature, db, Snapshot(db), ResourceManagers.GamePaths.Concat(SeenGames.Keys));
+            return CompatPcWide.Block(feature, db, Snapshot(db), ResourceManagers.GamePaths.Concat(SeenGames.Keys), ConsentOf, ConsentOff);
         }
         catch (Exception)
         {
@@ -314,7 +324,8 @@ public static class GameCompatGuard
         {
             var db = Db;
             var snap = new SystemSnapshot(new HashSet<string>(), new HashSet<string>(), p => File.Exists(p) || Directory.Exists(p), true, DateTime.Now.ToString("yyyy-MM-dd"));
-            var dec = CompatPolicy.Decide(CompatFeature.PerGameSettings, CompatDetector.Detect(db, ProgramTarget(exePathOrName), snap), db.Revision);
+            var d = CompatDetector.Detect(db, ProgramTarget(exePathOrName), snap);
+            var dec = CompatConsent.DecideFeature(CompatFeature.PerGameSettings, d, db, ConsentOf(d), ConsentOff);
             return dec.Allowed ? null : dec.Reason;
         }
         catch (Exception) { return null; }

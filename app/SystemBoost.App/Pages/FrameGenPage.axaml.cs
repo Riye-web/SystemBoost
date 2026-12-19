@@ -138,7 +138,7 @@ public partial class FrameGenPage : UserControl
 
     public const string CompatNote =
         "안티치트가 있거나 목록에서 제한·비권장인 게임에서는 기본으로 프레임 생성과 업스케일을 켜지 않아요. 설정이나 유료 플랜으로는 풀리지 않고, " +
-        "사용자가 그 게임 하나에 직접 동의했을 때만 켤 수 있어요. 게임사가 공식적으로 제한한 게임은 동의해도 막혀요. " +
+        "사용자가 그 게임 하나에 직접 동의했을 때만 켤 수 있어요. 게임사가 공식적으로 제한한 게임은 약관 위반과 계정 조치 가능성을 따로 알리는 별도 동의(두 항목 확인, 10초 대기)를 해야 켜져요. " +
         "실행 중에 안티치트가 나타나면 바로 멈춰요(동의한 게임은 동의할 때 없던 안티치트일 때). 감지는 놓칠 수 있고, 여기서 켤 수 있다고 나와도 계정 조치가 없다는 뜻은 아니에요.";
 
     /// '이 게임에서 내 책임으로 사용하기…': the consent dialog for the chosen game, then the record (looked at again).
@@ -151,7 +151,8 @@ public partial class FrameGenPage : UserControl
         _askingConsent = true;
         try
         {
-            if (await new ProtectedConsentDialog(d).ShowDialog<bool>(owner)) _vm.GiveConsent();
+            var dialog = new ProtectedConsentDialog(d, CompatConsent.Official(d, GameCompatGuard.Db));
+            if (await dialog.ShowDialog<bool>(owner)) _vm.GiveConsent(dialog.Strong);
             else _vm.Notice("동의하지 않았어요. 이 게임은 그대로 막혀 있어요.");
         }
         finally { _askingConsent = false; }

@@ -62,8 +62,9 @@ public sealed class CompatCheckPage : UserControl
         var consent = new StackPanel { Spacing = 8 };
         consent.Children.Add(Ui.Text("동의하고 쓰는 보호 게임", "h2"));
         consent.Children.Add(Ui.Text("막힌 게임 가운데 사용자가 '프레임 생성' 화면에서 직접 동의한 게임이에요. 동의는 게임마다 따로이고, 이 PC에만 저장돼요. " +
+                                     "동의한 게임에서는 프레임 생성, 업스케일, 화면 캡처, FPS 표시 창, FPS 측정, 게임별 설정, 오버클럭을 켤 수 있어요. " +
                                      "철회하면 그 게임은 바로 다시 막히고, 그 게임에서 돌고 있던 프레임 생성은 몇 초 안에 멈춰요. " +
-                                     "게임사가 공식적으로 제한한 게임은 동의해도 켜지지 않아요.", "muted", wrap: true));
+                                     "게임사가 공식적으로 제한한 게임은 약관 위반과 계정 조치 가능성을 따로 알리는 별도 동의를 해야 켜져요. 긴급 차단이 걸린 기능은 동의해도 켜지지 않아요.", "muted", wrap: true));
         consent.Children.Add(_consents);
         root.Children.Add(Ui.Card(consent));
 
@@ -99,7 +100,7 @@ public sealed class CompatCheckPage : UserControl
             var row = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(0, 2) };
             var text = new StackPanel { Spacing = 2 };
             text.Children.Add(Ui.Text(c.Name, "label"));
-            text.Children.Add(Ui.Text($"{c.At} 동의 · 앱 {c.AppVersion} · 호환성 목록 {c.ListRevision}판" +
+            text.Children.Add(Ui.Text($"{c.At} {(c.Restricted ? "공식 제한 게임 동의" : "동의")} · 앱 {c.AppVersion} · 호환성 목록 {c.ListRevision}판" +
                                       (c.AntiCheatLabels.Count > 0 ? $" · 안티치트 {string.Join(", ", c.AntiCheatLabels)}" : ""), "muted", wrap: true));
             row.Children.Add(text);
             var withdraw = Ui.Button("동의 철회", "ghost");
@@ -273,7 +274,7 @@ public sealed class CompatCheckPage : UserControl
     {
         var p = new StackPanel { Spacing = 8 };
         p.Children.Add(Ui.Text("기능별 기준", "h2"));
-        p.Children.Add(Ui.Text("게임사가 공식적으로 제한한 기능은 언제나 막아요. 긴급 차단이 걸린 기능도 바로 막아요. 아래는 안티치트가 있는 게임에서의 기본 기준이에요.", "muted", wrap: true));
+        p.Children.Add(Ui.Text("게임사가 공식적으로 제한한 기능은 기본으로 막고, 그 게임에 공식 제한 게임용 동의를 따로 했을 때만 켜요. 긴급 차단이 걸린 기능은 동의와 상관없이 막아요. 아래는 안티치트가 있는 게임에서의 기본 기준이에요.", "muted", wrap: true));
         foreach (var f in CompatText.All)
         {
             var item = new StackPanel { Spacing = 2 };

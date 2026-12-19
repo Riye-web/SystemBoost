@@ -261,7 +261,8 @@ private:
         const bool size = g.capW != w || g.capH != h;
         if (size || engine_.Multiplier() != M || cost_.Current() != built_) {
             if (size) { Layout(); DropHistory(); }
-            else FlushAll();                                  // its textures go: what is finished is shown first
+            else if (engine_.Multiplier() != M) FlushAll();   // its textures go: what is finished is shown first
+            // a cost step keeps the frame and output textures: the queue goes on at its own times
             engine_.Configure(w, h, DXGI_FORMAT_B8G8R8A8_UNORM, ProfileFor(cost_.Current()), M);
             built_ = cost_.Current();
         }

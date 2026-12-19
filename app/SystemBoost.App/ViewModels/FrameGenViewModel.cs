@@ -102,8 +102,9 @@ public sealed class FrameGenViewModel : ViewModelBase, IDisposable
     public string ConsentLine { get => _consentLine; private set { if (Set(ref _consentLine, value)) Raise(nameof(HasConsentLine)); } }
     public bool HasConsentLine => _consentLine.Length > 0;
     /// The run going on now was opened by the user's consent (the marker on the page).
-    public bool ConsentRunning { get => _consentRunning; private set => Set(ref _consentRunning, value); }
-    public string ConsentMarker => ConsentText.Marker;
+    public bool ConsentRunning { get => _consentRunning; private set { Set(ref _consentRunning, value); Raise(nameof(ConsentMarker)); } }
+    /// '공식 제한 게임 · 동의하고 사용 중' when the run's consent is the separate one for an officially restricted game.
+    public string ConsentMarker => ConsentText.MarkerFor(_engine.RunConsent);
 
     /// Takes the chosen game's consent back; a run it opened stops at the engine's next watch.
     public void WithdrawConsent()
@@ -115,10 +116,10 @@ public sealed class FrameGenViewModel : ViewModelBase, IDisposable
     }
 
     /// After the dialog: writes the consent for the chosen game (looked at again now). Null when it holds.
-    public string? GiveConsent()
+    public string? GiveConsent(bool restricted = false)
     {
         if (SelectedWindow is not { } w) return "게임 창을 먼저 고르세요";
-        var error = GameCompatGuard.GiveConsent(GameCompatGuard.TargetOf(w), CurrentRequest);
+        var error = GameCompatGuard.GiveConsent(GameCompatGuard.TargetOf(w), CurrentRequest, restricted);
         Status = error ?? "이 게임에 동의했어요. 이제 시작할 수 있어요. 동의는 언제든 철회할 수 있어요.";
         _ = UpdateCompatAsync();
         return error;
@@ -158,6 +159,9 @@ public sealed class FrameGenViewModel : ViewModelBase, IDisposable
         ConsentLine = consent != null
             ? $"이 게임에 동의했어요: {consent.Summary}" + (consent.AntiCheatLabels.Count > 0 ? $" · 안티치트 {string.Join(", ", consent.AntiCheatLabels)}" : "") +
               (decision.Consent != null ? "" : " · 지금은 동의로도 켤 수 없어요(아래 이유)")
+            : ConsentOffer && CompatConsent.Official(d!, db).Count > 0
+                ? "이 게임은 게임사나 안티치트 운영사가 이런 프로그램을 공식적으로 제한하는 게임이에요. 쓰면 게임 약관을 어기게 되고 계정 조치를 받을 가능성이 더 높아요. " +
+                  "그래도 쓰려면 공식 제한 게임용 동의를 읽고 이 게임 하나에만 직접 동의할 수 있어요. 동의하지 않으면 지금처럼 막혀 있어요."
             : ConsentOffer ? "이 게임이 막혀 있어요. 위험을 알고도 이 게임에서 쓰려면, 내용을 읽고 이 게임 하나에만 직접 동의할 수 있어요. 동의하지 않으면 지금처럼 막혀 있어요."
             : d != null && !decision.Allowed && off != null && CompatConsent.GameKey(d) != null ? "보호 게임 동의 기능이 지금 꺼져 있어요. " + off
             : "";

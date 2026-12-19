@@ -3,7 +3,10 @@
 // the box ticked (never ticked when the window opens) and ConsentText.WaitSeconds since it opened (the countdown is on
 // the button). '취소' is the default and the cancel button and has the focus; Enter never agrees (GuardEnter); the X
 // and Esc are '취소' too. The caller writes the record (GameCompatGuard.GiveConsent), for this one game only.
+// officials non-empty (CompatConsent.Official): the separate consent for an officially restricted game, with its own
+// title and wording (ConsentText.Strong*), a second box for the official restriction and StrongWaitSeconds.
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
@@ -21,13 +24,21 @@ public sealed class ProtectedConsentDialog : Window
     private static readonly IBrush Orange = new SolidColorBrush(Color.Parse("#FF7A1A"));
 
     private readonly CheckBox _box;
+    private readonly CheckBox? _box2;
+    private readonly int _wait;
+    private readonly string _agreeText;
+    /// The separate consent for an officially restricted game was shown.
+    public bool Strong { get; }
     private readonly Button _agree;
     private readonly Stopwatch _shown = new();
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(200) };
 
-    public ProtectedConsentDialog(CompatDetection d)
+    public ProtectedConsentDialog(CompatDetection d, IReadOnlyList<string>? officials = null)
     {
-        Title = ConsentText.Title;
+        Strong = officials is { Count: > 0 };
+        _wait = Strong ? ConsentText.StrongWaitSeconds : ConsentText.WaitSeconds;
+        _agreeText = Strong ? ConsentText.StrongAgreeButton : ConsentText.AgreeButton;
+        Title = Strong ? ConsentText.StrongTitle : ConsentText.Title;
         Icon = new WindowIcon(AssetLoader.Open(new Uri("avares://SystemBoost/Assets/SystemBoost.ico")));
         Width = 620;
         MinWidth = 460;
@@ -40,7 +51,7 @@ public sealed class ProtectedConsentDialog : Window
         var grid = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto"), Margin = new Thickness(24, 20) };
 
         var head = new StackPanel { Spacing = 6, Margin = new Thickness(0, 0, 0, 14) };
-        var title = Ui.Text(ConsentText.Title, "h1", wrap: true);
+        var title = Ui.Text(Title, "h1", wrap: true);
         title.FontSize = 22;
         title.FontWeight = FontWeight.Bold;
         title.Foreground = Orange;
@@ -50,11 +61,14 @@ public sealed class ProtectedConsentDialog : Window
 
         var body = new StackPanel { Spacing = 10, Margin = new Thickness(14, 12) };
         bool first = true;
-        foreach (var line in ConsentText.Lines(d))
+        int bold = Strong ? 3 : 1;
+        foreach (var line in Strong ? ConsentText.StrongLines(d, officials!) : ConsentText.Lines(d))
         {
             var t = Ui.Text(line, "label", wrap: true);
             t.LineHeight = 22;
-            if (first) t.FontWeight = FontWeight.Bold;
+            if (first || bold > 0 && Strong) t.FontWeight = FontWeight.Bold;
+            if (Strong && bold > 0) t.Foreground = Orange;
+            bold--;
             first = false;
             body.Children.Add(t);
         }
@@ -66,13 +80,19 @@ public sealed class ProtectedConsentDialog : Window
         _box = new CheckBox { IsChecked = false, Content = new TextBlock { Text = ConsentText.Agreement, TextWrapping = TextWrapping.Wrap } };
         _box.IsCheckedChanged += (_, _) => Update();
         footer.Children.Add(_box);
+        if (Strong)
+        {
+            _box2 = new CheckBox { IsChecked = false, Content = new TextBlock { Text = ConsentText.StrongAcknowledge, TextWrapping = TextWrapping.Wrap } };
+            _box2.IsCheckedChanged += (_, _) => Update();
+            footer.Children.Add(_box2);
+        }
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, HorizontalAlignment = HorizontalAlignment.Right };
         var cancel = Ui.Button("취소", "ghost");
         cancel.IsDefault = true;
         cancel.IsCancel = true;
         cancel.Click += (_, _) => Close(false);
         row.Children.Add(cancel);
-        _agree = Ui.Button(Countdown(ConsentText.WaitSeconds), "primary");
+        _agree = Ui.Button(Countdown(_wait), "primary");
         _agree.IsEnabled = false;
         _agree.Click += (_, _) => { if (Ready) Close(true); };
         row.Children.Add(_agree);
@@ -92,11 +112,13 @@ public sealed class ProtectedConsentDialog : Window
         Closed += (_, _) => _timer.Stop();
     }
 
-    private static string Countdown(int left) => left > 0 ? $"{ConsentText.AgreeButton} ({left})" : ConsentText.AgreeButton;
+    private string Countdown(int left) => left > 0 ? $"{_agreeText} ({left})" : _agreeText;
 
-    private int SecondsLeft => _shown.IsRunning ? Math.Max(0, ConsentText.WaitSeconds - (int)Math.Floor(_shown.Elapsed.TotalSeconds)) : ConsentText.WaitSeconds;
+    private int SecondsLeft => _shown.IsRunning ? Math.Max(0, _wait - (int)Math.Floor(_shown.Elapsed.TotalSeconds)) : _wait;
 
-    private bool Ready => _box.IsChecked == true && SecondsLeft == 0;
+    private bool Ticked => _box.IsChecked == true && (_box2 == null || _box2.IsChecked == true);
+
+    private bool Ready => Ticked && SecondsLeft == 0;
 
     private void Update()
     {
@@ -104,7 +126,7 @@ public sealed class ProtectedConsentDialog : Window
         var text = Countdown(left);
         if (_agree.Content as string != text) _agree.Content = text;
         _agree.IsEnabled = Ready;
-        if (left == 0 && _box.IsChecked == true) _timer.Stop();
+        if (left == 0 && Ticked) _timer.Stop();
     }
 
     private static void Add(Grid grid, Control child, int row)

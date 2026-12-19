@@ -121,8 +121,9 @@ public sealed class FrameGenEngine : IDisposable
     /// frame gap (--frame-times); no run log, the measurement keeps its own files.
     /// Every start passes protection mode first (GameCompat.GameCompatGuard): a game it blocks throws
     /// GameCompatBlockedException and nothing starts. The only thing that opens such a block is the user's own consent for
-    /// that one protected game (GameCompat.CompatConsent: never for an official restriction or an emergency block, and
-    /// the remote switch 'protected.consent' takes it away); nothing starts the engine on a window around it.
+    /// that one protected game (GameCompat.CompatConsent: never over an emergency block, an official restriction only
+    /// with the separate consent for it, and the remote switch 'protected.consent' takes it away); nothing starts the
+    /// engine on a window around it.
     public void Start(GameWindow window, FrameGenOptions o, bool measure = false)
     {
         // the plan in force, whoever asks (the page, the measurement, a saved or applied choice): what it lacks is

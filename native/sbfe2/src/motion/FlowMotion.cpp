@@ -8,9 +8,13 @@ namespace sbfe2 {
 namespace {
 
 constexpr UINT kPatch = 8;
+// Full-search radius at the coarsest level (level px, at most 12: sb2_flow_coarse). One value
+// for every mode: the coarsest pyramid level has the same size in every mode (a finer analysis
+// only adds finer levels), so every mode follows motions of the same size.
+constexpr int kCoarseRadius = 12;
 
 struct LevelSet {
-    Tex patch, dense, ping, pong;
+    Tex patch, dense, ping, pong, coarse;   // coarse: the coarsest level only
     const Tex* final = nullptr;
 };
 
@@ -29,6 +33,7 @@ public:
                 const UINT gh = h >= kPatch ? (h - kPatch + stride_ - 1) / stride_ + 1 : 1;
                 s.patch = gpu.MakeTex(gw, gh, DXGI_FORMAT_R16G16B16A16_FLOAT, true, "motion.patch");
                 s.dense = gpu.MakeTex(w, h, DXGI_FORMAT_R16G16B16A16_FLOAT, true, "motion.dense");
+                if (l == levels - 1) s.coarse = gpu.MakeTex(gw, gh, DXGI_FORMAT_R16G16B16A16_FLOAT, true, "motion.patch");
                 if (p.smoothIters > 0) {
                     s.ping = gpu.MakeTex(w, h, DXGI_FORMAT_R16G16B16A16_FLOAT, true, "motion.dense");
                     if (p.smoothIters > 1) s.pong = gpu.MakeTex(w, h, DXGI_FORMAT_R16G16B16A16_FLOAT, true, "motion.dense");
@@ -44,8 +49,10 @@ public:
     }
 
     void Analyze(Gpu& gpu, const FrameSlot& a, const FrameSlot& b, const MotionOutput* seeds) override {
-        Estimate(gpu, a, b, fwd_, havePrev_ && prof_.temporalCandidate ? &prevFwd_ : nullptr, seeds ? &seeds->fwd : nullptr);
-        Estimate(gpu, b, a, bwd_, nullptr, seeds ? &seeds->bwd : nullptr);
+        Coarse(gpu, a, b, fwd_.back());
+        Coarse(gpu, b, a, bwd_.back());
+        Estimate(gpu, a, b, fwd_, bwd_.back().coarse, havePrev_ && prof_.temporalCandidate ? &prevFwd_ : nullptr, seeds ? &seeds->fwd : nullptr);
+        Estimate(gpu, b, a, bwd_, fwd_.back().coarse, nullptr, seeds ? &seeds->bwd : nullptr);
         gpu.Ctx()->CopyResource(prevFwd_.tex.Get(), fwd_[0].final->tex.Get());
         havePrev_ = true;
     }
@@ -66,7 +73,19 @@ private:
         return p;
     }
 
-    void Estimate(Gpu& gpu, const FrameSlot& src, const FrameSlot& dst, std::vector<LevelSet>& L,
+    // Coarsest level: integer full search per patch, one thread group per patch.
+    void Coarse(Gpu& gpu, const FrameSlot& src, const FrameSlot& dst, LevelSet& s) {
+        const int l = int(fwd_.size()) - 1;
+        Params p = Base();
+        p.lvlSize[0] = src.pyr[l].w; p.lvlSize[1] = src.pyr[l].h;
+        p.gridSize[0] = s.patch.w; p.gridSize[1] = s.patch.h;
+        p.blockSize = kPatch;
+        p.stride = stride_;
+        p.radius = kCoarseRadius;
+        gpu.Run("sb2_flow_coarse", p, {src.pyr[l].srv.Get(), dst.pyr[l].srv.Get()}, {s.coarse.uav.Get()}, s.patch.w, s.patch.h);
+    }
+
+    void Estimate(Gpu& gpu, const FrameSlot& src, const FrameSlot& dst, std::vector<LevelSet>& L, const Tex& otherCoarse,
                   const Tex* temporal, const Field* seed) {
         const int n = int(L.size());
         for (int l = n - 1; l >= 0; --l) {
@@ -79,12 +98,14 @@ private:
             p.stride = stride_;
             p.iters = UINT(prof_.lkIters);
             p.level = UINT(l);
-            p.flags = (l < n - 1 ? F_PARENT : 0) | (temporal ? F_TEMPORAL : 0) | (seed ? F_BLOCK : 0);
+            const bool coarsest = l == n - 1;
+            p.flags = (l < n - 1 ? F_PARENT : 0) | (temporal ? F_TEMPORAL : 0) | (seed ? F_BLOCK : 0) | (coarsest ? F_COARSE : 0);
             p.misc[1] = seed ? seed->cell : 1.f;
             ID3D11ShaderResourceView* parent = l < n - 1 ? L[l + 1].final->srv.Get() : nullptr;
             gpu.Run("sb2_flow_patch", p,
                     {src.pyr[l].srv.Get(), dst.pyr[l].srv.Get(), parent, temporal ? temporal->srv.Get() : nullptr,
-                     seed ? seed->tex->srv.Get() : nullptr},
+                     seed ? seed->tex->srv.Get() : nullptr, coarsest ? s.coarse.srv.Get() : nullptr,
+                     coarsest ? otherCoarse.srv.Get() : nullptr},
                     {s.patch.uav.Get()}, Gpu::Groups(s.patch.w), Gpu::Groups(s.patch.h));
             gpu.Run("sb2_flow_densify", p, {src.pyr[l].srv.Get(), dst.pyr[l].srv.Get(), s.patch.srv.Get()},
                     {s.dense.uav.Get()}, Gpu::Groups(w), Gpu::Groups(h));

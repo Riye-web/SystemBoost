@@ -423,7 +423,7 @@ internal static class Tests
                 Check(Refused(e), "started again on the old consent");
                 EndChild(anticheat); anticheat = null;
             });
-            Test("consent: the list marking the game officially restricted stops a consented run, and consent cannot be given", () =>
+            Test("consent: the list marking the game officially restricted stops a plain-consent run; only the separate consent opens it again", () =>
             {
                 using var e = Fresh();
                 string? stopped = null;
@@ -432,15 +432,30 @@ internal static class Tests
                 Check(!Refused(e) && Started(), "starts");
                 ListWithTestGame("restricted");
                 Check(EndedSoon() && stopped is { Length: > 0 }, "still running after the list changed");
-                Check(Refused(e), "started on a restricted game");
-                Check(GameCompatGuard.GiveConsent(target, request) is { Length: > 0 }, "consent given for a restricted game");
+                Check(stopped!.Contains("공식 제한 게임용 동의"), stopped);
+                Check(Refused(e), "started on a restricted game with the plain consent");
+                Check(GameCompatGuard.GiveConsent(target, request) is { Length: > 0 }, "plain consent given for a restricted game");
+                Check(CompatConsent.Official(GameCompatGuard.Detect(target), GameCompatGuard.Db).Count > 0, "the separate consent is not asked for");
+                Check(GameCompatGuard.GiveConsent(target, request, restricted: true) == null, "the separate consent was refused");
+                var c = GameCompatGuard.ConsentOf(GameCompatGuard.Detect(target));
+                Check(c is { Restricted: true } && c.TextId == ConsentText.StrongTextId, "the record is not marked as the separate consent");
+                File.Delete(LogFile);
+                Check(!Refused(e) && Started() && e.RunConsent?.Restricted == true, "the separate consent did not start it");
+                Check(ConsentText.MarkerFor(e.RunConsent) == "공식 제한 게임 · 동의하고 사용 중", "marker");
+                e.Stop();
+                Check(Wait(() => Lines().Contains("end")), "ended");
             });
-            Test("consent: the FPS overlay and per-game settings are not opened by it", () =>
+            Test("consent: the FPS overlay, FPS measurement and per-game settings follow the same per-game consent", () =>
             {
                 using var e = Fresh();
+                foreach (var f in new[] { CompatFeature.Overlay, CompatFeature.FpsMeasurement, CompatFeature.PerGameSettings })
+                    Check(!GameCompatGuard.Decide(f, target).Allowed, "opened without consent: " + f);
                 Give();
-                Check(!GameCompatGuard.Decide(CompatFeature.Overlay, target).Allowed, "overlay");
-                Check(!GameCompatGuard.Decide(CompatFeature.PerGameSettings, target).Allowed, "per-game settings");
+                foreach (var f in new[] { CompatFeature.Overlay, CompatFeature.FpsMeasurement, CompatFeature.PerGameSettings })
+                    Check(GameCompatGuard.Decide(f, target) is { Allowed: true, Consent: not null }, "not opened by consent: " + f);
+                SwitchOff(RemoteFeature.ProtectedConsent);
+                Check(!GameCompatGuard.Decide(CompatFeature.Overlay, target).Allowed, "overlay with the switch off");
+                SwitchOff();
             });
         }
         finally
